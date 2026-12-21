@@ -234,10 +234,11 @@ if CommandLine.arguments.dropFirst().first == "--test" {
 }
 
 let model = Model()
-let settingsWindow = SettingsWindow()
 let shell = PanelApp(symbol: "slider.vertical.3", updatePrefix: "eq", width: 320)
+shell.mainTitle = L("Sound", "Ses")
 shell.turkish = { usesTurkish }
 shell.content = { panelContent(model) }
+shell.settings = { settingsContent(model) }
 
 if let directory = Preview.directory {
     renderPreviews(shell, to: directory)
@@ -254,10 +255,6 @@ shell.onStart = {
 }
 shell.onStop = { model.engine.stop() }
 shell.willOpen = { model.reloadLists() }
-shell.openSettings = {
-    model.reloadLists()
-    settingsWindow.show(title: L("Kolay EQ Settings", "Kolay EQ Ayarları"), settingsContent(model))
-}
 // Earlier versions kept their own "login item is set up" flag; without this a login item
 // that was turned off would come back.
 if UserDefaults.standard.bool(forKey: "loginConfigured") {

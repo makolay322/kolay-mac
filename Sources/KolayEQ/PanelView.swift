@@ -148,17 +148,6 @@ private struct EQSettings: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("Exact values", "Kesin değerler")).font(.headline)
-                Card {
-                    NumberRow(title: L("Bass", "Bas"), hint: L("−12 to +12 dB, low shelf at 100 Hz", "−12 ile +12 dB, 100 Hz low shelf"),
-                              value: model.bass, range: Model.bassRange, set: model.setBass)
-                    Divider()
-                    NumberRow(title: "Preamp", hint: L("−20 to +20 dB, added to the automatic level", "−20 ile +20 dB, otomatik seviyeye eklenir"),
-                              value: model.preamp, range: Model.preampRange, set: model.setPreamp)
-                    PreampHint(model: model)
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
                 Text(L("Language", "Dil")).font(.headline)
                 Picker("", selection: Binding(get: { model.language }, set: { model.language = $0 })) {
                     Text(L("System", "Sistem")).tag("system")
@@ -169,49 +158,6 @@ private struct EQSettings: View {
                 .labelsHidden()
             }
         }
-        .padding(18)
-        .frame(width: 420)
-    }
-}
-
-/// Reads both "1.5" and "1,5" whatever the region of the Mac.
-final class DecibelFormatter: Formatter {
-    override func string(for value: Any?) -> String? {
-        (value as? Double).map { String(format: "%g", locale: Locale(identifier: L("en", "tr")), $0) }
-    }
-
-    override func getObjectValue(_ result: AutoreleasingUnsafeMutablePointer<AnyObject?>?, for text: String,
-                                 errorDescription: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
-        let plain = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-            .replacingOccurrences(of: "−", with: "-")
-        guard let value = Double(plain), value.isFinite else { return false }
-        result?.pointee = value as NSNumber
-        return true
-    }
-}
-
-private struct NumberRow: View {
-    let title: String
-    let hint: String
-    let value: Double
-    let range: ClosedRange<Double>
-    let set: (Double) -> Void
-
-    var body: some View {
-        let binding = Binding(get: { value }, set: { set($0) })
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Hint(hint)
-            }
-            Spacer()
-            TextField(title, value: binding, formatter: DecibelFormatter())
-                .labelsHidden()
-                .multilineTextAlignment(.trailing)
-                .frame(width: 56)
-            Text("dB").foregroundStyle(.secondary)
-            Stepper(title, value: binding, in: range, step: 0.5).labelsHidden()
-        }
     }
 }
 
@@ -219,7 +165,6 @@ private struct NumberRow: View {
 
 /// Draws the panel with made-up devices and profiles; no audio device or setting is touched.
 func renderPreviews(_ shell: PanelApp, to directory: URL) {
-    shell.openSettings = {}
     // Settings live only in this process.
     func defaults(_ values: [String: Any]) {
         UserDefaults.standard.setVolatileDomain(values.merging(["AppleLanguages": ["tr"], "language": "tr"]) { a, _ in a },
@@ -233,7 +178,7 @@ func renderPreviews(_ shell: PanelApp, to directory: URL) {
     defaults(["enabled": true, "device": "k5", "profile": "Sennheiser HD600", "bass": 3.0, "preamp": 0.0])
     Preview.render(shell.panel(), "eq-panel", to: directory)
     Preview.render(shell.panel(), "eq-panel-dark", dark: true, to: directory)
-    Preview.render(settingsContent(model), "eq-settings", to: directory)
+    Preview.render(shell.panel(PanelApp.settingsTab), "eq-settings", to: directory)
     model.running = nil
     defaults(["enabled": true, "device": "gone", "profile": "Sennheiser HD600", "bass": 0.0, "preamp": 6.0])
     Preview.render(shell.panel(), "eq-panel-not-connected", to: directory)

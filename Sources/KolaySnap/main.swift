@@ -174,6 +174,7 @@ if CommandLine.arguments.contains("--self-test") {
 
 let model = SnapModel()
 let shell = PanelApp(symbol: "rectangle.lefthalf.filled", updatePrefix: "snap")
+shell.mainTitle = L("Window", "Pencere")
 shell.content = { panelContent(model) }
 
 if let directory = Preview.directory {

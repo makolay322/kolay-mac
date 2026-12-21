@@ -1,26 +1,64 @@
 import AppKit
 import SwiftUI
 
-/// Menu bar shell shared by all Kolay apps: clicking the icon opens a small
-/// Control Center style panel. The app supplies its main controls; the shell adds
-/// the title row and a gear menu (settings, login item, updates, quit).
+/// One page of a panel.
+public struct PanelTab {
+    let id: String
+    let title: String
+    /// False for pages that scroll on their own and bring their own height.
+    let scrolls: Bool
+    let content: () -> AnyView
+
+    public init(_ id: String, _ title: String, scrolls: Bool = true, content: @escaping () -> AnyView) {
+        self.id = id
+        self.title = title
+        self.scrolls = scrolls
+        self.content = content
+    }
+}
+
+/// Which page is showing.
+public final class PanelState: ObservableObject {
+    @Published public var tab = PanelApp.mainTab
+    @Published fileprivate var height: CGFloat = 0
+}
+
+/// Menu bar shell shared by all Kolay apps. Everything lives in one panel: the main
+/// page, optional extra pages and a settings page. It closes when the pointer leaves
+/// it, on a click elsewhere, or when the panel of another Kolay app opens.
 public final class PanelApp: NSObject, NSApplicationDelegate {
+    public static let mainTab = "main"
+    public static let settingsTab = "settings"
+    private static let opened = Notification.Name("io.github.makolay322.kolay.panelOpened")
+
     public var onStart: () -> Void = {}
     public var onStop: () -> Void = {}
     /// Refresh state here; called right before the panel is shown.
     public var willOpen: () -> Void = {}
+    public var mainTitle = ""
+    public var mainScrolls = true
     public var content: () -> AnyView = { AnyView(EmptyView()) }
-    /// Shown as "Settings…" in the gear menu when set.
-    public var openSettings: (() -> Void)?
+    public var extraTabs: [PanelTab] = []
+    /// The app's part of the settings page, above login item, updates and quit.
+    public var settings: (() -> AnyView)?
+    public var settingsScrolls = true
+    /// True keeps the panel open although the pointer is elsewhere.
+    public var holdsOpen: () -> Bool = { false }
     /// Language of the shell's own labels, for apps with a language setting.
     public var turkish: () -> Bool = { isTurkish }
 
     public private(set) var statusItem: NSStatusItem?
     public let width: CGFloat
+    public let state = PanelState()
 
     private let symbol: String
     private let updater: Updater
     private let popover = NSPopover()
+    private var monitor: Any?
+    private var timer: Timer?
+    private var pointerWasInside = false
+    private var outsideSince: Date?
+    private var menusOpen = 0
 
     public init(symbol: String, updatePrefix: String, width: CGFloat = 300) {
         self.symbol = symbol
@@ -43,7 +81,17 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         statusItem = item
-        popover.behavior = .transient
+        popover.behavior = .applicationDefined
+        popover.animates = false
+        DistributedNotificationCenter.default().addObserver(forName: Self.opened, object: nil, queue: .main) { [weak self] note in
+            if note.object as? String != Bundle.main.bundleIdentifier { self?.close() }
+        }
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.menusOpen += 1
+        }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.menusOpen -= 1
+        }
         LoginItem.enableOnFirstRun()
         onStart()
         updater.start()
@@ -63,19 +111,69 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
 
     public func show() {
         guard let button = statusItem?.button, !popover.isShown else { return }
+        state.tab = Self.mainTab
         willOpen()
-        let host = NSHostingController(rootView: panel())
+        let host = NSHostingController(rootView: panel(scrolls: true))
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        DistributedNotificationCenter.default().postNotificationName(Self.opened, object: Bundle.main.bundleIdentifier,
+                                                                     deliverImmediately: true)
+        watch()
     }
 
-    public func close() { popover.performClose(nil) }
+    public func close() {
+        guard popover.isShown else { return }
+        monitor.map(NSEvent.removeMonitor)
+        monitor = nil
+        timer?.invalidate()
+        timer = nil
+        popover.close()
+        popover.contentViewController = nil
+    }
+
+    /// Closes on a click in another app, and shortly after the pointer has left.
+    private func watch() {
+        pointerWasInside = false
+        outsideSince = nil
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, !holdsOpen(), popover.contentViewController?.view.window?.attachedSheet == nil else { return }
+            close()
+        }
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in self?.checkPointer() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func checkPointer() {
+        let pointer = NSEvent.mouseLocation
+        // Includes the menu bar icon and whatever the panel has opened on top of itself.
+        let inside = NSApp.windows.contains {
+            $0.isVisible && !$0.ignoresMouseEvents && $0.frame.insetBy(dx: -12, dy: -12).contains(pointer)
+        }
+        if inside { pointerWasInside = true }
+        let window = popover.contentViewController?.view.window
+        // Keep it while something is in progress there.
+        let busy = NSEvent.pressedMouseButtons != 0 || menusOpen > 0 || NSApp.modalWindow != nil
+            || window?.attachedSheet != nil || window?.firstResponder is NSTextView || holdsOpen()
+        guard pointerWasInside, !inside, !busy else { return outsideSince = nil }
+        if let outsideSince {
+            if Date().timeIntervalSince(outsideSince) > 0.4 { close() }
+        } else {
+            outsideSince = Date()
+        }
+    }
 
     /// The whole panel; also used to render previews.
-    public func panel() -> AnyView {
-        AnyView(PanelFrame(shell: self, content: content()).frame(width: width))
+    public func panel(_ tab: String? = nil, scrolls: Bool = false) -> AnyView {
+        if let tab { state.tab = tab }
+        return AnyView(PanelFrame(shell: self, state: state, scrolls: scrolls).frame(width: width))
+    }
+
+    fileprivate var tabs: [PanelTab] {
+        [PanelTab(Self.mainTab, mainTitle, scrolls: mainScrolls, content: content)] + extraTabs
     }
 
     fileprivate func checkForUpdates() {
@@ -86,38 +184,90 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
 
 private struct PanelFrame: View {
     let shell: PanelApp
-    let content: AnyView
+    @ObservedObject var state: PanelState
+    let scrolls: Bool
 
     private func L(_ en: String, _ tr: String) -> String { shell.turkish() ? tr : en }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(Bundle.main.name).font(.headline)
                 Spacer()
-                Menu {
-                    if let settings = shell.openSettings {
-                        Button(L("Settings…", "Ayarlar…")) { shell.close(); settings() }
-                        Divider()
-                    }
-                    Toggle(L("Launch at login", "Oturum açılışında başlat"), isOn: Binding(
-                        get: { LoginItem.isEnabled },
-                        set: { LoginItem.set($0) }))
-                    Button(L("Check for updates…", "Güncellemeleri denetle…")) { shell.checkForUpdates() }
-                    Text(L("Version ", "Sürüm ") + Bundle.main.version)
-                    Divider()
-                    Button(L("Quit", "Çık")) { NSApp.terminate(nil) }
-                } label: {
-                    Image(systemName: "gearshape")
+                Picker("", selection: $state.tab) {
+                    ForEach(shell.tabs, id: \.id) { Text($0.title).tag($0.id) }
+                    Image(systemName: "gearshape").accessibilityLabel(L("Settings", "Ayarlar")).tag(PanelApp.settingsTab)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 .fixedSize()
             }
-            content
+            page
         }
-        .padding(14)
+        .padding(12)
     }
+
+    @ViewBuilder private var page: some View {
+        if state.tab == PanelApp.settingsTab {
+            if shell.settingsScrolls {
+                scrolled { settingsPage }
+            } else {
+                settingsPage
+            }
+        } else if let tab = shell.tabs.first(where: { $0.id == state.tab }) {
+            if tab.scrolls {
+                scrolled { column(tab.content()) }
+            } else {
+                column(tab.content())
+            }
+        }
+    }
+
+    private func column(_ content: AnyView) -> some View {
+        VStack(alignment: .leading, spacing: 8) { content }
+    }
+
+    private var settingsPage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let settings = shell.settings { settings() }
+            Card {
+                Toggle(isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.set($0); state.objectWillChange.send() })) {
+                    Text(L("Launch at login", "Oturum açılışında başlat")).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                HStack {
+                    Button(L("Check for updates…", "Güncellemeleri denetle…")) { shell.checkForUpdates() }
+                    Spacer()
+                    Text(Bundle.main.version).font(.caption).foregroundStyle(.secondary)
+                    Button(L("Quit", "Çık")) { NSApp.terminate(nil) }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    /// As tall as the content, but never taller than the screen.
+    @ViewBuilder private func scrolled<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if scrolls {
+            let limit = (NSScreen.main?.visibleFrame.height ?? 800) - 100
+            ScrollView {
+                content().background(GeometryReader { area in
+                    Color.clear.preference(key: HeightKey.self, value: area.size.height)
+                })
+            }
+            .frame(height: state.height > 0 ? min(state.height, limit) : min(500, limit))
+            .onPreferenceChange(HeightKey.self) { height in
+                if abs(state.height - height) > 0.5 { DispatchQueue.main.async { state.height = height } }
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+private struct HeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// A rounded group inside a panel.
@@ -125,8 +275,8 @@ public struct Card<Content: View>: View {
     private let content: Content
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) { content }
-            .padding(10)
+        VStack(alignment: .leading, spacing: 6) { content }
+            .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
     }
@@ -211,27 +361,6 @@ public struct Hint: View {
     public init(_ text: String) { self.text = text }
     public var body: some View {
         Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// Window for the rarely used options; the same window is reused.
-public final class SettingsWindow {
-    private var window: NSWindow?
-    public init() {}
-
-    public func show(title: String, _ content: AnyView) {
-        let host = NSHostingController(rootView: content)
-        host.sizingOptions = .preferredContentSize
-        let window = window ?? NSWindow(contentViewController: host)
-        let isNew = self.window == nil
-        self.window = window
-        window.contentViewController = host
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.title = title
-        if isNew { window.center() }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
     }
 }
 

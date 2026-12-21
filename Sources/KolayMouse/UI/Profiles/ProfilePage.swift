@@ -40,8 +40,8 @@ struct ProfilePage: View {
     private var header: some View {
         HStack(spacing: 12) {
             Image(systemName: mouse.symbol)
-                .font(.system(size: 24)).foregroundStyle(mouse.isConnected ? Color.white : .secondary)
-                .frame(width: 46, height: 46)
+                .font(.system(size: 18)).foregroundStyle(mouse.isConnected ? Color.white : .secondary)
+                .frame(width: 34, height: 34)
                 .background(mouse.isConnected ? Color.accentColor : Color.primary.opacity(0.1), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 if let name = newName {
@@ -52,7 +52,7 @@ struct ProfilePage: View {
                         .onExitCommand { newName = nil }
                 } else {
                     HStack(spacing: 6) {
-                        Text(mouse.name).font(.title2).fontWeight(.semibold).lineLimit(1)
+                        Text(mouse.name).font(.headline).lineLimit(1)
                         Button { newName = mouse.name } label: { Image(systemName: "pencil") }
                             .buttonStyle(.borderless)
                             .help(L("Rename", "Yeniden adlandır"))
@@ -194,10 +194,6 @@ struct ProfilePage: View {
 
     private var sideKeys: some View {
         SettingsCard(L("Side keys", "Yan tuşlar"), symbol: "square.grid.3x3") {
-            Text(L("Click a key to choose what it does. A key without an action types its number as usual. Your keyboard is not affected.",
-                   "Ne yapacağını seçmek için bir tuşa tıklayın. Atanmayan tuş her zamanki gibi rakamını yazar. Klavyeniz etkilenmez."))
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(Array(Self.sideButtons.enumerated()), id: \.element) { index, button in
                     let action = profile.action(ofButton: button)
@@ -224,6 +220,8 @@ struct ProfilePage: View {
                 }
             }
         }
+        .help(L("Click a key to choose what it does. A key without an action types its number as usual. Your keyboard is not affected.",
+                   "Ne yapacağını seçmek için bir tuşa tıklayın. Atanmayan tuş her zamanki gibi rakamını yazar. Klavyeniz etkilenmez."))
     }
 
     // MARK: Buttons
@@ -447,10 +445,7 @@ private struct Setting<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                Text(explanation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            Text(title).help(explanation)
             content
         }
     }
@@ -469,13 +464,10 @@ private struct SwitchRow: View {
 
     var body: some View {
         Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                Text(explanation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.switch).controlSize(.small)
+        .help(explanation)
     }
 }
 
@@ -501,9 +493,6 @@ private struct ChoiceTile: View {
                 if let symbol { Image(systemName: symbol).foregroundStyle(isSelected ? Color.accentColor : .secondary) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).fontWeight(.medium)
-                    Text(explanation).font(.caption).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -518,6 +507,7 @@ private struct ChoiceTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(explanation)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

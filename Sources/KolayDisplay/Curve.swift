@@ -43,4 +43,13 @@ struct Curve: Codable, Equatable {
         let all = stops(top: top)
         return position(level: Double(all[min(max(stop, 0), all.count - 1)]) / Double(max(top, 1)))
     }
+
+    /// Slider position moved by `amount` of the travel, so that softness applies to
+    /// keys too. Lands on a monitor value and always changes it by at least one.
+    func step(from position: Double, by amount: Double, top: Int) -> Double {
+        let now = value(position, top: top)
+        var next = value(min(1, max(0, position + amount)), top: top)
+        if next == now { next = min(value(1, top: top), max(value(0, top: top), now + (amount > 0 ? 1 : -1))) }
+        return self.position(level: Double(next) / Double(max(top, 1)))
+    }
 }

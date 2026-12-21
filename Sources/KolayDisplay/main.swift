@@ -144,18 +144,13 @@ final class Controller: ObservableObject {
     func curve(_ key: String) -> Curve { configuration.curves[key] ?? Curve() }
 
     /// `key` is "<vendor>-<product>-<control>", as in the settings.
-    func stops(_ key: String) -> [Int] { curve(key).stops(top: Int(maxima[key] ?? 0)) }
-
-    func stop(_ key: String) -> Int {
-        curve(key).stop(at: configuration.positions[key] ?? 0, top: Int(maxima[key] ?? 0))
-    }
-
-    /// Moves a slider to one of its stops; the monitor is only contacted when the value changes.
-    func setStop(_ key: String, _ stop: Int) {
-        guard stop != self.stop(key), let (monitor, control) = target(key), let maximum = maxima[key] else {
-            return objectWillChange.send()
-        }
-        set(monitor, control, curve(key).position(stop: stop, top: Int(maximum)))
+    /// Moves a slider; it settles on a monitor value, and the monitor is only contacted when that changes.
+    func setPosition(_ key: String, _ position: Double) {
+        let top = Int(maxima[key] ?? 0), curve = curve(key)
+        let value = curve.value(position, top: top)
+        guard top > 0, value != curve.value(configuration.positions[key] ?? 0, top: top), let (monitor, control) = target(key)
+        else { return objectWillChange.send() }
+        set(monitor, control, curve.position(level: Double(value) / Double(top)))
     }
 
     private func target(_ key: String) -> (DDC, Control)? {
@@ -263,11 +258,9 @@ final class Controller: ObservableObject {
         }
     }
 
-    /// One key press: a sixteenth of the range, or a single stop when `fine`; never less than one stop.
+    /// One key press: a sixteenth of the slider's travel, or one monitor value when `fine`.
     private func moved(_ position: Double, up: Bool, fine: Bool, curve: Curve, top: Int) -> Double {
-        let last = curve.stops(top: top).count - 1
-        let step = fine ? 1 : max(1, Int((Double(last) / 16).rounded()))
-        return curve.position(stop: curve.stop(at: position, top: top) + (up ? step : -step), top: top)
+        curve.step(from: position, by: (up ? 1 : -1) * (fine ? 0.0001 : 1.0 / 16), top: top)
     }
 
     private func change(_ current: Double, key: MediaKey, id: String, _ move: (Double) -> Double) -> Double {
@@ -343,6 +336,20 @@ if CommandLine.arguments.contains("--status") {
         }
     }
     precondition(Curve().stops(top: 50) == Array(0...50))
+    // Key presses follow the curve: they never stall, and soft curves start with single values.
+    for gamma in [0.4, 1.0, 3.0] {
+        let curve = Curve(gamma: gamma)
+        for direction in [1.0, -1.0] {
+            var position = direction > 0 ? 0.0 : 1.0, seen = [curve.value(position, top: 50)]
+            while seen.last != (direction > 0 ? 50 : 0) && seen.count < 60 {
+                position = curve.step(from: position, by: direction / 16, top: 50)
+                precondition(curve.value(position, top: 50) != seen.last)
+                seen.append(curve.value(position, top: 50))
+            }
+            precondition(seen.count < 60)
+            if gamma == 3 && direction > 0 { print("soft key steps (of 50):", seen) }
+        }
+    }
     print("slider stops: ok")
     exit(0)
 }
@@ -400,9 +407,10 @@ if CommandLine.arguments.contains("--test-tap") {
 }
 
 let controller = Controller()
-let settingsWindow = SettingsWindow()
-let shell = PanelApp(symbol: "display", updatePrefix: "display", width: 320)
+let shell = PanelApp(symbol: "display", updatePrefix: "display", width: 340)
+shell.mainTitle = L("Display", "Ekran")
 shell.content = { panelContent(controller) }
+shell.settings = { settingsContent(controller) }
 
 if let directory = Preview.directory {
     renderPreviews(controller, shell, to: directory)
@@ -412,8 +420,4 @@ if let directory = Preview.directory {
 shell.onStart = { controller.start() }
 shell.onStop = { controller.software.stop() }
 shell.willOpen = { controller.reloadScreens() }
-shell.openSettings = {
-    controller.reloadScreens()
-    settingsWindow.show(title: L("Kolay Display Settings", "Kolay Display Ayarları"), settingsContent(controller))
-}
 shell.run()

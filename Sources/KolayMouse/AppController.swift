@@ -49,13 +49,21 @@ final class AppController: NSObject {
             updateStatus()
             MouseStore.shared.readDevices()
         }
-        app.openSettings = { ProfileWindowController.shared.show() }
+        app.mainTitle = L("Mouse", "Fare")
         app.content = { [unowned self, unowned app] in
-            AnyView(MousePanel(store: .shared, status: status) { mouse in
-                app.close()
-                ProfileWindowController.shared.show(mouse)
+            AnyView(MousePanel(store: .shared, status: status) { page, mouse in
+                AdvancedSettings.select(page, for: mouse)
+                app.state.tab = "advanced"
             })
         }
+        app.extraTabs = [PanelTab("advanced", L("Advanced", "Gelişmiş"), scrolls: false) {
+            AnyView(AdvancedPage().onAppear {
+                // Start with the mouse shown on the main page; the chosen page stays.
+                AdvancedSettings.use(MouseStore.shared.selected)
+            })
+        }]
+        // A recording waits for input that may come from outside the panel.
+        app.holdsOpen = { SettingsState.shared.buttonMappingRecordingSession != nil }
         status.setEnabled = { [unowned self] in setEnabled($0) }
     }
 
@@ -83,7 +91,7 @@ final class AppController: NSObject {
         Accessibility.whenTrusted {} // Prompts once; the timer below does the waiting.
         waitForPermission()
 
-        if CommandLine.arguments.contains("--show") { ProfileWindowController.shared.show() }
+        if CommandLine.arguments.contains("--show") { showPanel() }
     }
 
     private func observeWorkspace() {
@@ -216,8 +224,7 @@ final class AppController: NSObject {
 
     // MARK: Main menu
 
-    /// The window is reachable without a visible main menu, but text fields need
-    /// the Edit menu for ⌘C/⌘V and the window needs ⌘W.
+    /// Never visible, but text fields need the Edit menu for ⌘C/⌘V.
     private static func makeMainMenu() -> NSMenu {
         func submenu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
             let menu = NSMenu(title: title)
@@ -239,16 +246,17 @@ final class AppController: NSObject {
             (L("Paste", "Yapıştır"), #selector(NSText.paste(_:)), "v"),
             (L("Select All", "Tümünü Seç"), #selector(NSText.selectAll(_:)), "a")
         ]))
-        main.addItem(submenu(L("Window", "Pencere"), [
-            (L("Close", "Kapat"), #selector(NSWindow.performClose(_:)), "w"),
-            (L("Minimise", "Küçült"), #selector(NSWindow.performMiniaturize(_:)), "m")
-        ]))
         return main
     }
 
     // MARK: Status item
 
     private var statusItem: NSStatusItem? { shell?.statusItem }
+
+    private func showPanel() {
+        statusItem?.isVisible = true // The panel hangs from the icon.
+        DispatchQueue.main.async { [weak self] in self?.shell?.show() }
+    }
 
     private func observeStatusItem() {
         Defaults.observe(.menuBarVisibilityMode) { [weak self] _ in self?.updateStatusItem() }
@@ -289,10 +297,10 @@ final class AppController: NSObject {
 // MARK: - Quitting and reopening
 
 extension AppController: NSApplicationDelegate {
-    /// Opening the app again shows the profiles; the icon may be hidden by preference.
-    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
-        if !visible { ProfileWindowController.shared.show() }
-        return visible
+    /// Opening the app again shows the panel; the icon may be hidden by preference.
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        showPanel()
+        return false
     }
 
     /// Restoring Logitech hardware is asynchronous, so quitting waits for it, bounded in time.

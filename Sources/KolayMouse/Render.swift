@@ -2,7 +2,7 @@ import AppKit
 import KolayKit
 import SwiftUI
 
-/// `--render <folder>`: draws the panel and the profile window to PNG files with sample
+/// `--render <folder>`: draws the panel to PNG files with sample
 /// mice. Works on a temporary copy of the settings; touches no device and saves nothing.
 func renderPreviews(to path: String?) -> Int32 {
     guard let path else {
@@ -38,23 +38,19 @@ func renderPreviews(to path: String?) -> Int32 {
         )
         let store = MouseStore(connected: [naga, magic])
         let status = AppStatus()
-        let navigation = ProfileNavigation()
-        let shell = PanelApp(symbol: "computermouse", updatePrefix: "mouse", width: 330)
-        shell.openSettings = {}
+        let shell = PanelApp(symbol: "computermouse", updatePrefix: "mouse", width: 520)
+        shell.mainTitle = "Fare"
         shell.content = { AnyView(MousePanel(store: store, status: status)) }
 
         func save(_ view: some View, _ name: String, dark: Bool = false) throws {
             try render(view, dark: dark).write(to: folder.appendingPathComponent(name + ".png"))
             print(folder.appendingPathComponent(name + ".png").path)
         }
-        func window(height: CGFloat) -> some View {
-            ProfileWindow(store: store, status: status, navigation: navigation).frame(width: 800, height: height)
-        }
 
         try save(shell.panel(), "panel")
         try save(shell.panel(), "panel-dark", dark: true)
         store.selection = naga.id
-        try save(window(height: 1260), "profile-naga-as-saved")
+        try save(shell.panel(), "profile-naga-as-saved")
 
         // Assign some keys, so that the pictures show a profile in use.
         for (keyCode, action) in [
@@ -68,12 +64,10 @@ func renderPreviews(to path: String?) -> Int32 {
             own.scrolling.reverse.vertical = false
             own.setPointerTrackingSpeed(1.5, inherited: inherited)
         }
-        try save(window(height: 1260), "profile-naga")
-        try save(window(height: 1260), "profile-naga-dark", dark: true)
+        try save(shell.panel(), "profile-naga")
+        try save(shell.panel(), "profile-naga-dark", dark: true)
         store.selection = magic.id
-        try save(window(height: 1000), "profile-magic-mouse")
-        navigation.showsAdvanced = true
-        try save(window(height: 680), "advanced")
+        try save(shell.panel(), "profile-magic-mouse")
         try save(ActionChooser(
             title: "Yan tuş 1", defaultTitle: "Rakamını yaz (varsayılan)", current: .arg0(.mouseButtonBack)
         ) { _ in }, "action-chooser")

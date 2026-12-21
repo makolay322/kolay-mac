@@ -81,8 +81,6 @@ private struct LevelControls: View {
                 StepSlider(L("Volume", "Ses") + " · " + device.name, icon: Control.volume.symbol, value: Binding(
                     get: { Int((controller.softwarePosition(device) * 100).rounded()) },
                     set: { controller.setSoftware(device, Double($0) / 100) }), in: 0...100, format: percent)
-                Hint(L("The monitor has no volume control, so the Mac lowers the sound.",
-                       "Monitörün ses ayarı yok; sesi Mac kısıyor."))
             } else {
                 Label(Control.volume.title, systemImage: Control.volume.symbol).foregroundStyle(.secondary)
                 Hint(L("The monitor has no volume control. The Mac can lower the sound instead.",
@@ -99,12 +97,14 @@ private struct MonitorSlider: View {
     let key: String
 
     var body: some View {
-        let stops = controller.stops(key)
-        let top = Double(max(controller.maxima[key] ?? 1, 1))
+        let curve = controller.curve(key)
+        let top = Int(max(controller.maxima[key] ?? 1, 1))
+        // The travel of the slider follows the softness curve.
         StepSlider(control.title, icon: control.symbol,
-                   value: Binding(get: { controller.stop(key) }, set: { controller.setStop(key, $0) }),
-                   in: 0...(stops.count - 1),
-                   format: { percent(Int((Double(stops[min($0, stops.count - 1)]) * 100 / top).rounded())) })
+                   value: Binding(get: { Int(((controller.configuration.positions[key] ?? 0) * 1000).rounded()) },
+                                  set: { controller.setPosition(key, Double($0) / 1000) }),
+                   in: 0...1000,
+                   format: { percent(Int((Double(curve.value(Double($0) / 1000, top: top)) * 100 / Double(top)).rounded())) })
     }
 }
 
@@ -161,6 +161,7 @@ private struct HiDPISwitch: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(L("Sharp text (HiDPI)", "Keskin yazı (HiDPI)"))
+                    .help(L("Draws at double resolution, so letters look smoother.", "İki kat çözünürlükte çizer; harfler daha pürüzsüz görünür."))
                 Spacer()
                 Toggle("", isOn: Binding(get: { isOn }, set: { on in
                     guard on != isOn, let mode = Modes.best(others, near: screen.current.hertz) else { return }
@@ -172,8 +173,6 @@ private struct HiDPISwitch: View {
             if others.isEmpty {
                 Hint(isOn ? L("Always on at this size.", "Bu boyutta hep açık.")
                           : L("Not available at this size.", "Bu boyutta kullanılamıyor."))
-            } else {
-                Hint(L("Draws at double resolution, so letters look smoother.", "İki kat çözünürlükte çizer; harfler daha pürüzsüz görünür."))
             }
         }
         .padding(.top, 4)
@@ -202,8 +201,6 @@ private struct DisplaySettings: View {
             if !entries.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L("How the sliders respond", "Kaydırıcılar nasıl tepki versin?")).font(.headline)
-                    Hint(L("Eyes and ears notice small changes most at low levels. A softer start gives finer steps there.",
-                           "Göz ve kulak, düşük seviyelerdeki küçük değişimleri daha çok fark eder. Yumuşak başlangıç orada daha ince ayar sağlar."))
                     if entries.count > 1 {
                         Picker("", selection: $controller.edited) {
                             ForEach(entries) { Text($0.control.title).tag($0.control) }
@@ -250,8 +247,6 @@ private struct DisplaySettings: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: 440)
     }
 }
 
@@ -284,8 +279,8 @@ private struct CurveEditor: View {
     let key: String
 
     private static let presets: [(gamma: Double, en: String, tr: String)] = [
-        (0.6, "Fast", "Hızlı"), (1.0, "Even", "Eşit"), (1.6, "Gentle", "Az yumuşak"),
-        (2.2, "Soft", "Yumuşak"), (3.0, "Very soft", "Çok yumuşak"),
+        (0.6, "Fast", "Hızlı"), (1.0, "Even", "Eşit"), (1.6, "Mild", "Hafif"),
+        (2.2, "Soft", "Orta"), (3.0, "Softest", "Yumuşak"),
     ]
 
     var body: some View {
@@ -296,8 +291,8 @@ private struct CurveEditor: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(control.title, systemImage: control.symbol)
                     Hint(explanation(curve.gamma))
-                    Hint(L("\(controller.stops(key).count) slider steps (the monitor has \(top + 1)).",
-                           "Kaydırıcıda \(controller.stops(key).count) adım var (monitörde \(top + 1))."))
+                    Hint(L("Smallest step: 1/\(top) of the monitor's range.",
+                           "En küçük adım: monitör aralığının 1/\(top)'i."))
                 }
                 Spacer(minLength: 0)
                 CurvePreview(curve: curve, position: controller.configuration.positions[key] ?? 0)
@@ -366,7 +361,6 @@ private struct CurvePreview: View {
 
 /// Draws the panel in the real, read-only state and with made-up displays. Never writes to hardware or settings.
 func renderPreviews(_ controller: Controller, _ shell: PanelApp, to directory: URL) {
-    shell.openSettings = {}
     let real = Controller()
     real.monitors = DDC.discover()
     real.reloadScreens()
@@ -393,7 +387,7 @@ func renderPreviews(_ controller: Controller, _ shell: PanelApp, to directory: U
     controller.screens = [sample(1, "Monitor", "1-1", current)]
     Preview.render(shell.panel(), "display-panel", to: directory)
     Preview.render(shell.panel(), "display-panel-dark", dark: true, to: directory)
-    Preview.render(settingsContent(controller), "display-settings", to: directory)
+    Preview.render(shell.panel(PanelApp.settingsTab), "display-settings", to: directory)
 
     // Two displays, the selected one without DDC; sound goes to a display without volume control.
     controller.trusted = false

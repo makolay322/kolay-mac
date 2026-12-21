@@ -7,12 +7,9 @@ import SwiftUI
 struct GeneralSettings: View {
     @Default(.menuBarVisibilityMode) var menuBarVisibilityMode
     @Default(.menuBarBatteryDisplayMode) var menuBarBatteryDisplayMode
-    @Default(.showInDock) var showInDock
     @Default(.showPointerLocation) var showPointerLocation
     @Default(.pointerLocationTriggerModifier) var pointerLocationTriggerModifier
     @Default(.bypassEventsFromOtherApplications) var bypassEventsFromOtherApplications
-
-    @ViewState private var startAtLogin = LoginItem.isEnabled
 
     var body: some View {
         DetailView(schemeSpecific: false) {
@@ -40,21 +37,6 @@ struct GeneralSettings: View {
                         .modifier(PickerViewModifier())
                     }
 
-                    Toggle(isOn: $showInDock) {
-                        Text(T("Show in Dock"))
-                    }
-                }
-                .modifier(SectionViewModifier())
-
-                Section {
-                    Toggle(isOn: $startAtLogin) {
-                        Text(T("Start at login"))
-                    }
-                    .onChange(of: startAtLogin) { _, enabled in
-                        guard enabled != LoginItem.isEnabled else { return }
-                        LoginItem.set(enabled)
-                        startAtLogin = LoginItem.isEnabled
-                    }
                 }
                 .modifier(SectionViewModifier())
 
@@ -95,10 +77,7 @@ struct GeneralSettings: View {
                 LoggingSection()
 
                 Section {
-                    Text(L(
-                        "Based on LinearMouse (MIT License). Updates are in the gear menu of the menu bar panel.",
-                        "LinearMouse (MIT Lisansı) temel alınmıştır. Güncellemeler menü çubuğu panelindeki dişli menüsündedir."
-                    ))
+                    Text(L("Based on LinearMouse (MIT License).", "LinearMouse (MIT Lisansı) temel alınmıştır."))
                     .settingsDescriptionStyle()
                 }
                 .modifier(SectionViewModifier())
