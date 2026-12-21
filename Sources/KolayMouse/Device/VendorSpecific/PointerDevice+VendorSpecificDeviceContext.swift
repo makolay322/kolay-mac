@@ -1,0 +1,7 @@
+// MIT License
+// Copyright (c) 2021-2026 LinearMouse
+
+import AppKit
+
+
+extension PointerDevice: HIDPPDeviceIO, VendorSpecificDeviceContext {}
