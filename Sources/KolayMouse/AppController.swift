@@ -1,9 +1,10 @@
-// Lifecycle (ported from LinearMouse's AppDelegate, MIT License) and the menu.
+// Lifecycle (ported from LinearMouse's AppDelegate, MIT License) and the panel.
 
 import AppKit
 import Combine
 import KolayKit
 import os.log
+import SwiftUI
 
 extension Defaults.Keys {
     static let processingEnabled = Key<Bool>("processingEnabled", default: true)
@@ -38,19 +39,31 @@ final class AppController: NSObject {
     private var terminationRequest: BoundedCleanupRequest?
     private var cleanedUp = false
     private var subscriptions = Set<AnyCancellable>()
-    private weak var shell: MenuBarApp?
+    private weak var shell: PanelApp?
+    let status = AppStatus()
 
-    func attach(to app: MenuBarApp) {
+    func attach(to app: PanelApp) {
         shell = app
         app.onStart = { [unowned self] in start() }
-        app.build = { [unowned self] in buildMenu($0) }
+        app.willOpen = { [unowned self] in
+            updateStatus()
+            MouseStore.shared.readDevices()
+        }
+        app.openSettings = { ProfileWindowController.shared.show() }
+        app.content = { [unowned self, unowned app] in
+            AnyView(MousePanel(store: .shared, status: status) { mouse in
+                app.close()
+                ProfileWindowController.shared.show(mouse)
+            })
+        }
+        status.setEnabled = { [unowned self] in setEnabled($0) }
     }
 
     // MARK: Start
 
     private func start() {
         // The shell handles launch; from here on this object also handles quitting
-        // (asynchronous cleanup) and reopening (settings window).
+        // (asynchronous cleanup) and reopening (profile window).
         NSApp.delegate = self
         NSApp.mainMenu = Self.makeMainMenu()
 
@@ -64,12 +77,13 @@ final class AppController: NSObject {
         observeWorkspace()
         updateLinearMouseConflict()
         ready = true
+        updateStatus()
         observeStatusItem()
 
         Accessibility.whenTrusted {} // Prompts once; the timer below does the waiting.
         waitForPermission()
 
-        if CommandLine.arguments.contains("--show") { SettingsWindowController.shared.bringToFront() }
+        if CommandLine.arguments.contains("--show") { ProfileWindowController.shared.show() }
     }
 
     private func observeWorkspace() {
@@ -142,17 +156,32 @@ final class AppController: NSObject {
                      "Duraklatıldı: LinearMouse çalışıyor. Kolay Mouse için LinearMouse'tan çıkın.")
         }
         if !admission.enabled {
-            return L("Kolay Mouse is turned off in the menu bar menu.", "Kolay Mouse menü çubuğu menüsünden kapatılmış.")
+            return L("Turned off: every mouse behaves as macOS sets it.", "Kapalı: bütün fareler macOS ayarlarıyla çalışıyor.")
+        }
+        if eventTapFailed {
+            return L("Kolay Mouse could not access the mouse. Restarting it usually helps.",
+                     "Kolay Mouse fareye erişemedi. Yeniden başlatmak genelde çözer.")
         }
         if !admission.permitted {
-            return L("Kolay Mouse needs Accessibility access in System Settings.",
-                     "Kolay Mouse için Sistem Ayarları'nda Erişilebilirlik izni gerekiyor.")
+            return L("Waiting for permission: allow Kolay Mouse under Accessibility in System Settings.",
+                     "İzin bekleniyor: Sistem Ayarları › Erişilebilirlik altında Kolay Mouse'a izin verin.")
         }
         return nil
     }
 
+    private func updateStatus() {
+        status.isEnabled = admission.enabled
+        status.pause = pauseReason.map { reason in
+            if admission.linearMouseRunning || !admission.enabled { return .init(reason: reason) }
+            return eventTapFailed
+                ? .init(reason: reason, actionTitle: L("Restart", "Yeniden başlat")) { Application.restart() }
+                : .init(reason: reason, actionTitle: L("Open System Settings", "Sistem Ayarları'nı aç")) { Accessibility.openSettings() }
+        }
+    }
+
     private func reconcile() {
         guard ready else { return }
+        updateStatus()
         SchemeState.shared.objectWillChange.send()
         switch admission.target {
         case .running:
@@ -185,60 +214,7 @@ final class AppController: NSObject {
         reconcile()
     }
 
-    // MARK: Menu
-
-    private func buildMenu(_ menu: NSMenu) {
-        if admission.linearMouseRunning {
-            menu.addHeader(L("Paused: LinearMouse is running", "Duraklatıldı: LinearMouse çalışıyor"))
-            menu.addHeader(L("Quit LinearMouse to use Kolay Mouse", "Kolay Mouse için LinearMouse'tan çıkın"))
-            menu.addSeparator()
-        }
-        if eventTapFailed {
-            menu.add(ActionItem(L("Mouse access failed: restart Kolay Mouse", "Fare erişimi başarısız: Kolay Mouse'u yeniden başlat")) {
-                Application.restart()
-            })
-            menu.addSeparator()
-        } else if !admission.permitted {
-            menu.add(ActionItem(L("Allow Accessibility access…", "Erişilebilirlik izni ver…")) { Accessibility.openSettings() })
-            menu.addSeparator()
-        }
-
-        menu.add(ActionItem(L("Enabled", "Etkin"), checked: admission.enabled) { [unowned self] in
-            setEnabled(!admission.enabled)
-        })
-        let settings = ActionItem(L("Settings…", "Ayarlar…")) {
-            SchemeState.shared.currentApp = nil
-            SchemeState.shared.currentDisplay = nil
-            SettingsWindowController.shared.bringToFront()
-        }
-        settings.keyEquivalent = ","
-        menu.add(settings)
-        if let application = NSWorkspace.shared.frontmostApplication,
-           application.processIdentifier != getpid(),
-           let name = application.localizedName ?? application.bundleIdentifier {
-            menu.add(ActionItem(String(format: NSLocalizedString("Configure for %@…", comment: ""), name)) {
-                SchemeState.shared.currentApp = application.bundleIdentifier.map { .bundle($0) }
-                    ?? application.executableURL.map { .executableName($0.lastPathComponent) }
-                SettingsWindowController.shared.bringToFront()
-            })
-        }
-
-        let batteries = BatteryDeviceMonitor.shared.devices
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        if !batteries.isEmpty {
-            menu.addSeparator()
-            menu.addHeader(NSLocalizedString("Batteries", comment: ""))
-            batteries.forEach { menu.addHeader("\($0.name) – \(formattedPercent($0.batteryLevel))") }
-        }
-
-        menu.addSeparator()
-        menu.addSubmenu(NSLocalizedString("Config", comment: "")) { submenu in
-            submenu.add(ActionItem(NSLocalizedString("Reload", comment: "")) { ConfigurationState.shared.reloadFromDisk() })
-            submenu.add(ActionItem(NSLocalizedString("Reveal in Finder", comment: "")) {
-                ConfigurationState.shared.revealInFinder()
-            })
-        }
-    }
+    // MARK: Main menu
 
     /// The window is reachable without a visible main menu, but text fields need
     /// the Edit menu for ⌘C/⌘V and the window needs ⌘W.
@@ -313,9 +289,9 @@ final class AppController: NSObject {
 // MARK: - Quitting and reopening
 
 extension AppController: NSApplicationDelegate {
-    /// Opening the app again shows the settings; the menu may be hidden by preference.
+    /// Opening the app again shows the profiles; the icon may be hidden by preference.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
-        if !visible { SettingsWindowController.shared.bringToFront() }
+        if !visible { ProfileWindowController.shared.show() }
         return visible
     }
 

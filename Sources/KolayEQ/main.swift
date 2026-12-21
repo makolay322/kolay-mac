@@ -1,71 +1,54 @@
 import AppKit
 import CoreAudio
-import class KolayKit.Updater
-import ServiceManagement
+import Combine
+import KolayKit
 import UniformTypeIdentifiers
 
 let profilesDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Kolay EQ for Mac/Profiles", isDirectory: true)
 
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Model: ObservableObject {
     let defaults = UserDefaults.standard
     let engine = Engine()
-    var item: NSStatusItem!
-    var errorText: String?
-    let updater = Updater(prefix: "eq")
-    let bassLabel = NSTextField(labelWithString: "")
-    let bassSlider = NSSlider(value: 0, minValue: -12, maxValue: 12, target: nil, action: nil)
-    let preampLabel = NSTextField(labelWithString: "")
-    let preampSlider = NSSlider(value: 0, minValue: -20, maxValue: 20, target: nil, action: nil)
-    var profile = Profile()
+    @Published var errorText: String?
+    @Published var devices: [OutputDevice] = []
+    @Published var profiles: [String] = []
+    /// Device the sound is being processed for right now.
+    @Published var running: OutputDevice?
+    @Published var profile = Profile()
+    /// Asks for a profile file; set by the shell so that the panel closes first.
+    var importFile: () -> Void = {}
+    static let bassRange = -12.0...12.0
+    static let preampRange = -20.0...20.0
 
     var enabled: Bool {
         get { defaults.object(forKey: "enabled") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "enabled") }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: "enabled") }
     }
     var deviceUID: String? {
         get { defaults.string(forKey: "device") }
-        set { defaults.set(newValue, forKey: "device") }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: "device") }
     }
     var profileName: String? {
         get { defaults.string(forKey: "profile") }
-        set { defaults.set(newValue, forKey: "profile") }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: "profile") }
     }
     var bass: Double {
         get { defaults.double(forKey: "bass") }
-        set { defaults.set(newValue, forKey: "bass") }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: "bass") }
     }
     var preamp: Double {
         get { defaults.double(forKey: "preamp") }
-        set { defaults.set(newValue, forKey: "preamp") }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: "preamp") }
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func start() {
         try? FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
         if deviceUID == nil {
             deviceUID = OutputDevice.defaultUID()
         }
-        // Launch at login is enabled on first run; if turned off in the menu it stays off.
-        if !defaults.bool(forKey: "loginConfigured") {
-            do {
-                try SMAppService.mainApp.register()
-                defaults.set(true, forKey: "loginConfigured")
-            } catch {
-                log.error("launch at login: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        log.notice("launch at login status: \(SMAppService.mainApp.status.rawValue)")
-
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "Kolay EQ for Mac")
-        let menu = NSMenu()
-        menu.delegate = self
-        item.menu = menu
-        bassSlider.target = self
-        bassSlider.action = #selector(bassChanged)
-        preampSlider.target = self
-        preampSlider.action = #selector(preampChanged)
         profile = loadProfile()
+        reloadLists()
 
         // Rebuild on device plug/unplug, sample rate change and wake from sleep.
         var devices = address(kAudioHardwarePropertyDevices)
@@ -79,18 +62,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.sync() }
         }
         sync()
-        updater.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [engine] in
             log.notice("check: callbacks=\(engine.callbacks.pointee) peak=\(engine.peak.pointee)")
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { engine.stop() }
+    /// Reads the outputs and the profile folder again.
+    func reloadLists() {
+        let devices = OutputDevice.all(), profiles = profileNames()
+        if devices != self.devices { self.devices = devices }
+        if profiles != self.profiles { self.profiles = profiles }
+    }
 
     /// Brings the engine in line with the settings; does nothing if already matching.
     func sync() {
+        defer { if running != engine.device { running = engine.device } }
         guard enabled, let target = OutputDevice.all().first(where: { $0.uid == deviceUID }) else {
             engine.stop()
+            if errorText != nil { errorText = nil }
             return
         }
         if engine.device == target { return }
@@ -99,7 +88,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try engine.start(target)
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if errorText != error.localizedDescription { errorText = error.localizedDescription }
             log.error("\(error.localizedDescription, privacy: .public)")
         }
     }
@@ -118,82 +107,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func chain(_ sampleRate: Double? = nil) -> Chain {
         Chain(profile: profile, bass: bass, preamp: preamp,
-              sampleRate: sampleRate ?? engine.device?.sampleRate ?? 48000)
+              sampleRate: sampleRate ?? running?.sampleRate ?? 48000)
     }
 
     func applyFilters(sampleRate: Double? = nil) {
         engine.processor.update(chain(sampleRate))
-        showLabels()
-    }
-
-    // MARK: menu
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let status: String
-        if !enabled { status = L("EQ is off", "EQ kapalı") }
-        else if let errorText { status = errorText }
-        else if let d = engine.device { status = "\(d.name) · \(Int(d.sampleRate / 1000)) kHz" }
-        else { status = L("Selected output is not connected", "Seçili çıkış bağlı değil") }
-        menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
-        add(menu, L("EQ enabled", "EQ açık"), #selector(toggleEnabled), checked: enabled)
-        menu.addItem(.separator())
-
-        let outputs = NSMenu()
-        for d in OutputDevice.all() {
-            add(outputs, d.name, #selector(chooseDevice), checked: d.uid == deviceUID).representedObject = d.uid
-        }
-        menu.addItem(withTitle: L("Output device", "Ses çıkışı"), action: nil, keyEquivalent: "").submenu = outputs
-
-        let profiles = NSMenu()
-        add(profiles, L("None (bass/preamp only)", "Yok (sadece bas/preamp)"), #selector(chooseProfile), checked: profileName == nil)
-        profiles.addItem(.separator())
-        for name in profileNames() {
-            add(profiles, name, #selector(chooseProfile), checked: name == profileName).representedObject = name
-        }
-        profiles.addItem(.separator())
-        add(profiles, L("Load parametric EQ…", "Parametrik EQ yükle…"), #selector(importProfiles))
-        add(profiles, L("Open profile folder", "Profil klasörünü aç"), #selector(openFolder))
-        menu.addItem(withTitle: "EQ: \(profileName ?? L("None", "Yok"))", action: nil, keyEquivalent: "").submenu = profiles
-        menu.addItem(.separator())
-
-        menu.addItem(sliderItem(bassLabel, bassSlider, value: bass))
-        add(menu, L("Type bass value…", "Bas değerini yaz…"), #selector(typeBass))
-        menu.addItem(sliderItem(preampLabel, preampSlider, value: preamp))
-        add(menu, L("Type preamp value…", "Preamp değerini yaz…"), #selector(typePreamp))
-        showLabels()
-        menu.addItem(.separator())
-
-        let languages = NSMenu()
-        let current = defaults.string(forKey: "language") ?? "system"
-        for (code, title) in [("system", L("System", "Sistem")), ("en", "English"), ("tr", "Türkçe")] {
-            add(languages, title, #selector(chooseLanguage), checked: code == current).representedObject = code
-        }
-        menu.addItem(withTitle: L("Language", "Dil"), action: nil, keyEquivalent: "").submenu = languages
-        add(menu, L("Launch at login", "Açılışta başlat"), #selector(toggleLogin),
-            checked: SMAppService.mainApp.status == .enabled)
-        add(menu, L("Check for updates…", "Güncellemeleri denetle…"), #selector(checkForUpdates))
-        add(menu, L("Quit Kolay EQ", "Kolay EQ'dan çık"), #selector(NSApplication.terminate(_:))).target = NSApp
-    }
-
-    func sliderItem(_ label: NSTextField, _ slider: NSSlider, value: Double) -> NSMenuItem {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 290, height: 52))
-        label.frame = NSRect(x: 14, y: 30, width: 262, height: 17)
-        slider.frame = NSRect(x: 14, y: 6, width: 262, height: 22)
-        slider.doubleValue = value
-        view.addSubview(label)
-        view.addSubview(slider)
-        let item = NSMenuItem()
-        item.view = view
-        return item
-    }
-
-    @discardableResult
-    func add(_ menu: NSMenu, _ title: String, _ action: Selector, checked: Bool = false) -> NSMenuItem {
-        let i = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-        i.target = self
-        i.state = checked ? .on : .off
-        return i
     }
 
     func profileNames() -> [String] {
@@ -203,85 +121,49 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    func showLabels() {
-        let c = chain()
-        bassLabel.stringValue = L("Bass", "Bas") + String(format: " (100 Hz): %+.1f dB", bass)
-        preampLabel.stringValue = String(format: "Preamp: %+.1f dB", preamp)
-            + String(format: L(" (total %.1f)", " (toplam %.1f)"), c.preampDB)
-            + (c.mayClip ? L(" ⚠︎ may clip", " ⚠︎ kırpabilir") : "")
-    }
-
-    /// Clamps to the slider's range and rounds to 0.5 dB.
-    func snap(_ value: Double, _ slider: NSSlider) -> Double {
-        (max(slider.minValue, min(slider.maxValue, value)) * 2).rounded() / 2
+    /// Clamps to the range and rounds to 0.5 dB.
+    func snap(_ value: Double, _ range: ClosedRange<Double>) -> Double {
+        (max(range.lowerBound, min(range.upperBound, value)) * 2).rounded() / 2
     }
 
     func setBass(_ value: Double) {
-        bass = snap(value, bassSlider)
-        bassSlider.doubleValue = bass
+        guard value.isFinite else { return }
+        let next = snap(value, Self.bassRange)
+        guard next != bass else { return objectWillChange.send() }
+        bass = next
         applyFilters()
     }
 
     func setPreamp(_ value: Double) {
-        preamp = snap(value, preampSlider)
-        preampSlider.doubleValue = preamp
+        guard value.isFinite else { return }
+        let next = snap(value, Self.preampRange)
+        guard next != preamp else { return objectWillChange.send() }
+        preamp = next
         applyFilters()
     }
 
-    @objc func bassChanged() { setBass(bassSlider.doubleValue) }
-    @objc func preampChanged() { setPreamp(preampSlider.doubleValue) }
-
-    @objc func typeBass() {
-        ask(L("Bass boost (dB)", "Bas desteği (dB)"),
-            L("From -12 to +12. LSC 100 Hz, Q 1.000.", "-12 ile +12 arası. LSC 100 Hz, Q 1.000."),
-            current: bass, apply: setBass)
-    }
-
-    @objc func typePreamp() {
-        ask("Preamp (dB)",
-            L("From -20 to +20, added to the automatic preamp. Positive values may clip.",
-              "-20 ile +20 arası, otomatik preamp'e eklenir. Artı değerler kırpabilir."),
-            current: preamp, apply: setPreamp)
-    }
-
-    func ask(_ title: String, _ text: String, current: Double, apply: (Double) -> Void) {
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
-        field.stringValue = String(format: "%g", current)
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = text
-        a.accessoryView = field
-        a.addButton(withTitle: L("Apply", "Uygula"))
-        a.addButton(withTitle: L("Cancel", "Vazgeç"))
-        a.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        if a.runModal() == .alertFirstButtonReturn,
-           let v = Double(field.stringValue.replacingOccurrences(of: ",", with: ".")), v.isFinite {
-            apply(v)
-        }
-    }
-
-    @objc func chooseLanguage(_ sender: NSMenuItem) {
-        defaults.set(sender.representedObject as? String, forKey: "language")
-    }
-
-    @objc func toggleEnabled() {
-        enabled.toggle()
+    func setEnabled(_ on: Bool) {
+        enabled = on
         sync()
     }
 
-    @objc func chooseDevice(_ sender: NSMenuItem) {
-        deviceUID = sender.representedObject as? String
+    func chooseDevice(_ uid: String?) {
+        deviceUID = uid
         sync()
     }
 
-    @objc func chooseProfile(_ sender: NSMenuItem) {
-        profileName = sender.representedObject as? String
+    func chooseProfile(_ name: String?) {
+        profileName = name
         profile = loadProfile()
         applyFilters()
     }
 
-    @objc func importProfiles() {
+    var language: String {
+        get { defaults.string(forKey: "language") ?? "system" }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: "language") }
+    }
+
+    func importProfiles() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText]
         panel.allowsMultipleSelection = true
@@ -298,22 +180,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert(L("Could not load “\(url.lastPathComponent)”", "“\(url.lastPathComponent)” yüklenemedi"), error.localizedDescription)
             }
         }
+        reloadLists()
         profile = loadProfile()
         applyFilters()
     }
 
-    @objc func checkForUpdates() { updater.check(interactive: true) }
-
-    @objc func openFolder() { NSWorkspace.shared.open(profilesDir) }
-
-    @objc func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch {
-            alert(L("Could not change launch at login", "Açılışta başlatma değiştirilemedi"), error.localizedDescription)
-        }
-    }
+    func openFolder() { NSWorkspace.shared.open(profilesDir) }
 
     func alert(_ title: String, _ text: String) {
         let a = NSAlert()
@@ -361,8 +233,34 @@ if CommandLine.arguments.dropFirst().first == "--test" {
     exit(failed ? 1 : 0)
 }
 
-let app = NSApplication.shared
-let delegate = App()
-app.delegate = delegate
-app.setActivationPolicy(.accessory)
-app.run()
+let model = Model()
+let settingsWindow = SettingsWindow()
+let shell = PanelApp(symbol: "slider.vertical.3", updatePrefix: "eq", width: 320)
+shell.turkish = { usesTurkish }
+shell.content = { panelContent(model) }
+
+if let directory = Preview.directory {
+    renderPreviews(shell, to: directory)
+    exit(0)
+}
+
+model.importFile = {
+    shell.close()
+    model.importProfiles()
+}
+shell.onStart = {
+    model.start()
+    log.notice("launch at login: \(LoginItem.isEnabled)")
+}
+shell.onStop = { model.engine.stop() }
+shell.willOpen = { model.reloadLists() }
+shell.openSettings = {
+    model.reloadLists()
+    settingsWindow.show(title: L("Kolay EQ Settings", "Kolay EQ Ayarları"), settingsContent(model))
+}
+// Earlier versions kept their own "login item is set up" flag; without this a login item
+// that was turned off would come back.
+if UserDefaults.standard.bool(forKey: "loginConfigured") {
+    UserDefaults.standard.set(true, forKey: "loginItemInitialised")
+}
+shell.run()

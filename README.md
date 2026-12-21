@@ -5,7 +5,7 @@ Small menu bar apps for macOS, no dependencies, no telemetry. (*Kolay* is Turkis
 | | App | What it does |
 |---|---|---|
 | <img src="Resources/icons/display.png" width="40" alt=""> | **Kolay Display** | Resolution, HiDPI and refresh rate; monitor brightness and volume over DDC with adjustable response curves; media keys; software volume for HDMI/DisplayPort outputs that have no volume control |
-| <img src="Resources/icons/mouse.png" width="40" alt=""> | **Kolay Mouse** | Per-device scrolling, pointer and button settings |
+| <img src="Resources/icons/mouse.png" width="40" alt=""> | **Kolay Mouse** | One profile per mouse: scrolling, pointer, side grid and buttons, with every advanced option behind it |
 | <img src="Resources/icons/snap.png" width="40" alt=""> | **Kolay Snap** | Snap the window left, right or fill the screen (⌃⌥ ← → ↑ by default) |
 | <img src="Resources/icons/eq.png" width="40" alt=""> | **Kolay EQ for Mac** | Parametric equaliser for one output device, via Core Audio process taps |
 
@@ -29,7 +29,7 @@ Then allow, when asked, under **System Settings → Privacy & Security**:
 
 ## Updates
 
-Each app checks this repository's releases after launch and every six hours, and on demand from its menu. An update is installed only if it is signed with the same certificate as the running app, so permissions survive updates.
+Each app checks this repository's releases after launch and every six hours, and on demand from its panel. An update is installed only if it is signed with the same certificate as the running app, so permissions survive updates.
 
 ## Moving settings to a new Mac
 

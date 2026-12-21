@@ -3,10 +3,12 @@
 
 import Cocoa
 import Combine
+import KolayKit
 import SwiftUI
 
 class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
+    static let title = LinearMouse.appName + L(" – Advanced", " – Gelişmiş")
 
     private var released = true
     private var splitViewController: SettingsSplitViewController?
@@ -25,7 +27,7 @@ class SettingsWindowController: NSWindowController {
         )
 
         window.delegate = self
-        window.title = LinearMouse.appName
+        window.title = Self.title
         window.minSize = NSSize(width: 850, height: 600)
 
         // Setup split view controller
@@ -60,7 +62,9 @@ class SettingsWindowController: NSWindowController {
                 }
             }
 
-            NSApplication.shared.setActivationPolicy(.accessory)
+            if !(ProfileWindowController.shared.isOpen && Defaults[.showInDock]) {
+                NSApplication.shared.setActivationPolicy(.accessory)
+            }
         }
     }
 
@@ -136,6 +140,7 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NS
     private let scrollView = NSScrollView()
 
     private let items = SettingsState.Navigation.allCases
+    private var navigationSubscription: AnyCancellable?
 
     override func loadView() {
         view = NSView()
@@ -152,6 +157,16 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NS
            let index = items.firstIndex(of: navigation) {
             tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
+
+        // The profile window opens a specific page.
+        navigationSubscription = SettingsState.shared.$navigation
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] navigation in
+                guard let self, let index = navigation.flatMap(self.items.firstIndex), index != self.tableView.selectedRow else {
+                    return
+                }
+                self.tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            }
     }
 
     private func setupTableView() {
@@ -428,7 +443,7 @@ class SettingsToolbar: NSToolbar, NSToolbarDelegate {
             removeItem(at: existingIndex)
         }
 
-        splitViewController?.view.window?.title = destination?.localizedTitle ?? LinearMouse.appName
+        splitViewController?.view.window?.title = destination?.localizedTitle ?? SettingsWindowController.title
         validateVisibleItems()
     }
 

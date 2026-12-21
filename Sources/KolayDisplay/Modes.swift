@@ -98,3 +98,84 @@ enum Modes {
         if status != .success { NSLog("mode change failed: \(status.rawValue)") }
     }
 }
+
+/// A connected display as shown in the panel.
+struct Screen: Identifiable {
+    struct Size: Hashable {
+        let width: Int
+        let height: Int
+        var title: String { "\(width) × \(height)" }
+    }
+
+    let id: CGDirectDisplayID
+    let name: String
+    let builtIn: Bool
+    /// "<vendor>-<product>" of the DDC monitor behind this display, if reachable.
+    let monitor: String?
+    let current: Choice
+    let modes: [Mode]
+    /// Physical width, 0 if unknown.
+    let millimetres: Double
+
+    var size: Size { Size(width: current.resolution.width, height: current.resolution.height) }
+
+    func modes(_ size: Size, hiDPI: Bool) -> [Mode] {
+        modes.filter { $0.resolution == Resolution(width: size.width, height: size.height, hiDPI: hiDPI) }
+    }
+
+    /// Modes that only differ from the current one in HiDPI.
+    var counterparts: [Mode] { modes(size, hiDPI: !current.resolution.hiDPI) }
+
+    /// Fastest first.
+    var rates: [Mode] {
+        modes(size, hiDPI: current.resolution.hiDPI).filter { $0.hertz > 0 }.sorted { $0.hertz > $1.hertz }
+    }
+
+    /// Mode for a new size. Sharp text is preferred unless it was switched off for the
+    /// current size or would cost refresh rate.
+    func mode(for size: Size) -> Mode? {
+        let standard = !current.resolution.hiDPI && !counterparts.isEmpty
+        let found = [!standard, standard].compactMap { Modes.best(modes(size, hiDPI: $0), near: current.hertz) }
+        guard found.count == 2, found[0].hertz < min(found[1].hertz, current.hertz) else { return found.first }
+        return found[1]
+    }
+
+    /// Sharp size whose text comes out closest to its usual physical size (about 95 points per inch;
+    /// on built-in panels exactly half the pixels).
+    var recommended: Size? {
+        let sharp = modes.filter(\.resolution.hiDPI).map(\.resolution)
+        let ideal: Double
+        if builtIn { ideal = Double(modes.map { $0.resolution.width * ($0.resolution.hiDPI ? 2 : 1) }.max() ?? 0) / 2 }
+        else if millimetres > 0 { ideal = millimetres / 25.4 * 95 }
+        else { return nil }
+        return sharp.filter { matchesPanel(Size(width: $0.width, height: $0.height)) }
+            .min { abs(Double($0.width) - ideal) < abs(Double($1.width) - ideal) }
+            .map { Size(width: $0.width, height: $0.height) }
+    }
+
+    private func matchesPanel(_ size: Size) -> Bool {
+        guard let widest = modes.map(\.resolution).max(by: { $0.width < $1.width }) else { return false }
+        return abs(size.width * widest.height - size.height * widest.width) <= widest.width
+    }
+
+    /// At most six sizes in the panel's shape, well spread; always has the current and recommended one.
+    var shortList: [Size] {
+        let keep = Set([size, recommended].compactMap { $0 })
+        let all = Set(modes.map { Size(width: $0.resolution.width, height: $0.resolution.height) })
+        var list = all.filter { keep.contains($0) || ($0.width >= 1024 && matchesPanel($0)) }.sorted { $0.width < $1.width }
+        while list.count > 6 {
+            // Drop the size that is closest to its smaller neighbour.
+            let candidates = list.indices.dropFirst().dropLast().filter { !keep.contains(list[$0]) }
+            guard let drop = candidates.min(by: {
+                Double(list[$0].width) / Double(list[$0 - 1].width) < Double(list[$1].width) / Double(list[$1 - 1].width)
+            }) else { break }
+            list.remove(at: drop)
+        }
+        return list
+    }
+
+    /// Every resolution the display offers, largest first.
+    var allResolutions: [Resolution] {
+        Set(modes.map(\.resolution)).sorted { ($0.width, $0.height, $0.hiDPI ? 1 : 0) > ($1.width, $1.height, $1.hiDPI ? 1 : 0) }
+    }
+}

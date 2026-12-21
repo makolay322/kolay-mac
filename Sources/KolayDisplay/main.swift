@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreAudio
 import KolayKit
 
@@ -21,11 +22,17 @@ struct Configuration: Codable {
     var softwareVolume = true
 }
 
-final class Controller {
-    var configuration = Settings.load(Configuration())
+final class Controller: ObservableObject {
+    @Published var configuration = Settings.load(Configuration())
     var monitors: [DDC] = []
     /// DDC maximum per control key; a missing entry means unsupported.
-    var maxima: [String: UInt16] = [:]
+    @Published var maxima: [String: UInt16] = [:]
+    @Published var screens: [Screen] = []
+    @Published var selected: CGDirectDisplayID?
+    @Published var output: OutputDevice?
+    /// Control whose curve is shown in the settings window.
+    @Published var edited = Control.brightness
+    @Published var trusted = Accessibility.isTrusted
     var muted: [String: Double] = [:]
     let software = SoftwareVolume()
     let keys = MediaKeys()
@@ -59,6 +66,27 @@ final class Controller {
             }
         }
         updateSoftwareVolume()
+        reloadScreens()
+    }
+
+    /// The display the panel is about: the chosen one, else the first with DDC, else the first.
+    var screen: Screen? {
+        screens.first { $0.id == selected } ?? screens.first { $0.monitor != nil } ?? screens.first
+    }
+
+    /// Reads names, modes and the audio output again; changes nothing.
+    func reloadScreens() {
+        trusted = Accessibility.isTrusted
+        output = OutputDevice.current
+        screens = displays().compactMap { id in
+            guard let current = Modes.current(id) else { return nil }
+            let name = NSScreen.screens.first {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+            }?.localizedName ?? L("Display", "Ekran")
+            return Screen(id: id, name: name, builtIn: CGDisplayIsBuiltin(id) != 0,
+                          monitor: monitors.first { displayID($0) == id }.map { "\($0.vendor)-\($0.product)" },
+                          current: current, modes: Modes.all(id), millimetres: CGDisplayScreenSize(id).width)
+        }
     }
 
     private var connected: Set<CGDirectDisplayID> = []
@@ -79,10 +107,11 @@ final class Controller {
         connected = now
     }
 
-    private func choose(_ display: CGDirectDisplayID, _ mode: Mode) {
+    func choose(_ display: CGDirectDisplayID, _ mode: Mode) {
         Modes.set(display, mode)
         configuration.modes[identity(display)] = Choice(resolution: mode.resolution, hertz: mode.hertz)
         save()
+        reloadScreens()
     }
 
     func displayID(_ monitor: DDC) -> CGDirectDisplayID {
@@ -114,6 +143,40 @@ final class Controller {
 
     func curve(_ key: String) -> Curve { configuration.curves[key] ?? Curve() }
 
+    /// `key` is "<vendor>-<product>-<control>", as in the settings.
+    func stops(_ key: String) -> [Int] { curve(key).stops(top: Int(maxima[key] ?? 0)) }
+
+    func stop(_ key: String) -> Int {
+        curve(key).stop(at: configuration.positions[key] ?? 0, top: Int(maxima[key] ?? 0))
+    }
+
+    /// Moves a slider to one of its stops; the monitor is only contacted when the value changes.
+    func setStop(_ key: String, _ stop: Int) {
+        guard stop != self.stop(key), let (monitor, control) = target(key), let maximum = maxima[key] else {
+            return objectWillChange.send()
+        }
+        set(monitor, control, curve(key).position(stop: stop, top: Int(maximum)))
+    }
+
+    private func target(_ key: String) -> (DDC, Control)? {
+        for monitor in monitors {
+            for control in Control.allCases where self.key(monitor, control) == key { return (monitor, control) }
+        }
+        return nil
+    }
+
+    /// Changes a response curve. The level stays where it is unless it falls outside the new limits.
+    func updateCurve(_ key: String, _ change: (inout Curve) -> Void) {
+        let level = curve(key).level(configuration.positions[key] ?? 0)
+        var next = curve(key)
+        change(&next)
+        next.minimum = min(next.minimum, 0.95)
+        next.maximum = max(next.maximum, next.minimum + 0.05)
+        configuration.curves[key] = next
+        if let (monitor, control) = target(key) { set(monitor, control, next.position(level: level)) }
+        save()
+    }
+
     // MARK: audio
 
     /// The DDC monitor that plays the current audio output, if any.
@@ -132,6 +195,12 @@ final class Controller {
     func setSoftware(_ device: OutputDevice, _ position: Double) {
         let position = min(1, max(0, position))
         configuration.softwarePositions[device.uid] = position
+        updateSoftwareVolume()
+        save()
+    }
+
+    func setSoftwareVolume(_ on: Bool) {
+        configuration.softwareVolume = on
         updateSoftwareVolume()
         save()
     }
@@ -156,7 +225,7 @@ final class Controller {
 
     func handle(_ key: MediaKey, fine: Bool) -> Bool {
         guard configuration.mediaKeys else { return false }
-        let step = fine ? 1.0 / 64 : 1.0 / 16
+        let up = key == .brightnessUp || key == .volumeUp
         switch key {
         case .brightnessUp, .brightnessDown:
             let mouse = NSEvent.mouseLocation
@@ -166,20 +235,26 @@ final class Controller {
             guard CGDisplayIsBuiltin(id) == 0,
                   let monitor = monitors.first(where: { displayID($0) == id && maxima[self.key($0, .brightness)] != nil })
             else { return false }
-            set(monitor, .brightness, position(monitor, .brightness) + (key == .brightnessUp ? step : -step))
+            let brightness = self.key(monitor, .brightness)
+            set(monitor, .brightness, moved(position(monitor, .brightness), up: up, fine: fine,
+                                            curve: curve(brightness), top: Int(maxima[brightness] ?? 0)))
             osd.show(symbol: Control.brightness.symbol, value: position(monitor, .brightness), on: id)
             return true
         case .volumeUp, .volumeDown, .mute:
             guard let device = OutputDevice.current else { return false }
-            let delta = key == .volumeUp ? step : -step
             if let monitor = audioMonitor(device), !device.hasSystemVolume {
-                let next = change(position(monitor, .volume), by: delta, key: key, id: device.uid)
+                let volume = self.key(monitor, .volume)
+                let next = change(position(monitor, .volume), key: key, id: device.uid) {
+                    moved($0, up: up, fine: fine, curve: curve(volume), top: Int(maxima[volume] ?? 0))
+                }
                 set(monitor, .volume, next)
                 osd.show(symbol: next == 0 ? "speaker.slash.fill" : Control.volume.symbol, value: next, on: displayID(monitor))
                 return true
             }
             if configuration.softwareVolume && needsSoftwareVolume(device) {
-                let next = change(softwarePosition(device), by: delta, key: key, id: device.uid)
+                let next = change(softwarePosition(device), key: key, id: device.uid) {
+                    moved($0, up: up, fine: fine, curve: Curve(), top: 100)
+                }
                 setSoftware(device, next)
                 osd.show(symbol: next == 0 ? "speaker.slash.fill" : Control.volume.symbol, value: next, on: CGMainDisplayID())
                 return true
@@ -188,125 +263,21 @@ final class Controller {
         }
     }
 
-    private func change(_ current: Double, by delta: Double, key: MediaKey, id: String) -> Double {
+    /// One key press: a sixteenth of the range, or a single stop when `fine`; never less than one stop.
+    private func moved(_ position: Double, up: Bool, fine: Bool, curve: Curve, top: Int) -> Double {
+        let last = curve.stops(top: top).count - 1
+        let step = fine ? 1 : max(1, Int((Double(last) / 16).rounded()))
+        return curve.position(stop: curve.stop(at: position, top: top) + (up ? step : -step), top: top)
+    }
+
+    private func change(_ current: Double, key: MediaKey, id: String, _ move: (Double) -> Double) -> Double {
         if key == .mute {
             if let previous = muted.removeValue(forKey: id), current == 0 { return previous }
             muted[id] = current
             return 0
         }
         let base = muted.removeValue(forKey: id).flatMap { current == 0 ? $0 : nil } ?? current
-        return min(1, max(0, base + delta))
-    }
-
-    // MARK: menu
-
-    func build(_ menu: NSMenu) {
-        if !Accessibility.isTrusted && configuration.mediaKeys {
-            menu.add(ActionItem(L("⚠️ Grant Accessibility for the media keys…", "⚠️ Medya tuşları için Erişilebilirlik izni ver…")) {
-                Accessibility.openSettings()
-            })
-        }
-        for display in displays() { buildDisplay(display, menu) }
-
-        if let device = OutputDevice.current, needsSoftwareVolume(device), configuration.softwareVolume {
-            menu.addSeparator()
-            menu.add(SliderItem(value: softwarePosition(device),
-                                format: { L("Software volume", "Yazılımsal ses") + " (\(device.name))  \(Int(($0 * 100).rounded()))%" },
-                                { [unowned self] in setSoftware(device, $0) }))
-        }
-        menu.addSeparator()
-        menu.add(ActionItem(L("Use volume and brightness keys", "Ses ve parlaklık tuşlarını kullan"), checked: configuration.mediaKeys) { [unowned self] in
-            configuration.mediaKeys.toggle()
-            save()
-        })
-        menu.add(ActionItem(L("Software volume when the monitor has none", "Monitörde ses ayarı yoksa yazılımla kıs"),
-                            checked: configuration.softwareVolume) { [unowned self] in
-            configuration.softwareVolume.toggle()
-            updateSoftwareVolume()
-            save()
-        })
-    }
-
-    private func buildDisplay(_ display: CGDirectDisplayID, _ menu: NSMenu) {
-        guard let current = Modes.current(display) else { return }
-        let name = NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
-        }?.localizedName ?? L("Display", "Ekran")
-        menu.addSeparator()
-        menu.addHeader("\(name) — \(current.resolution.title) @ \(current.hertz) Hz")
-
-        let grouped = Dictionary(grouping: Modes.all(display), by: \.resolution)
-        let ordered = grouped.keys.sorted { ($0.width, $0.height) > ($1.width, $1.height) }
-        menu.addSubmenu(L("Resolution", "Çözünürlük")) { sub in
-            for hiDPI in [true, false] {
-                let group = ordered.filter { $0.hiDPI == hiDPI }
-                if group.isEmpty { continue }
-                sub.addHeader(hiDPI ? "HiDPI" : L("Standard", "Standart"))
-                for resolution in group {
-                    sub.add(ActionItem(resolution.title, checked: resolution == current.resolution) { [unowned self] in
-                        if let mode = Modes.best(grouped[resolution]!, near: current.hertz) { choose(display, mode) }
-                    })
-                }
-            }
-        }
-        menu.addSubmenu(L("Refresh rate", "Yenileme hızı")) { sub in
-            for mode in (grouped[current.resolution] ?? []).sorted(by: { $0.hertz > $1.hertz }) where mode.hertz > 0 {
-                sub.add(ActionItem("\(mode.hertz) Hz", checked: mode.hertz == current.hertz) { [unowned self] in
-                    choose(display, mode)
-                })
-            }
-        }
-        let size = current.resolution
-        if let other = grouped[Resolution(width: size.width, height: size.height, hiDPI: !size.hiDPI)] {
-            menu.add(ActionItem("HiDPI", checked: size.hiDPI) { [unowned self] in
-                if let mode = Modes.best(other, near: current.hertz) { choose(display, mode) }
-            })
-        }
-
-        guard let monitor = monitors.first(where: { displayID($0) == display }) else { return }
-        for control in Control.allCases {
-            let key = key(monitor, control)
-            guard let maximum = maxima[key] else { continue }
-            menu.add(SliderItem(value: position(monitor, control), format: { [unowned self] position in
-                "\(control.title)  \(Int((position * 100).rounded()))%   (DDC \(Int(curve(key).level(position) * Double(maximum) + 0.5))/\(maximum))"
-            }, { [unowned self] in set(monitor, control, $0) }))
-        }
-        menu.addSubmenu(L("Response curves", "Eğri ayarı")) { sub in
-            for control in Control.allCases where maxima[key(monitor, control)] != nil {
-                buildCurve(sub, monitor, control)
-            }
-        }
-    }
-
-    private func buildCurve(_ menu: NSMenu, _ monitor: DDC, _ control: Control) {
-        let key = key(monitor, control)
-        let curve = curve(key)
-        let update = { [unowned self] (change: (inout Curve) -> Void) in
-            var next = self.curve(key)
-            change(&next)
-            next.maximum = max(next.maximum, next.minimum + 0.05)
-            configuration.curves[key] = next
-            set(monitor, control, position(monitor, control))
-        }
-        menu.addSubmenu("\(control.title)  (γ \(String(format: "%.1f", curve.gamma)))") { sub in
-            for (gamma, title) in [(0.6, L("Fast start", "Hızlı başlangıç")), (1.0, L("Linear", "Doğrusal")),
-                                   (1.6, L("Gentle", "Yumuşak")), (2.2, L("Medium", "Orta")),
-                                   (3.0, L("Steep", "Sert"))] {
-                sub.add(ActionItem("\(title)  γ \(String(format: "%.1f", gamma))", checked: curve.gamma == gamma) {
-                    update { $0.gamma = gamma }
-                })
-            }
-            sub.addSeparator()
-            sub.add(SliderItem(value: (curve.gamma - 0.4) / 3.6,
-                               format: { L("Acceleration", "İvme") + String(format: "  γ %.2f", 0.4 + $0 * 3.6) },
-                               { value in update { $0.gamma = 0.4 + value * 3.6 } }))
-            sub.add(SliderItem(value: curve.minimum,
-                               format: { L("Lowest level", "En düşük seviye") + "  \(Int(($0 * 100).rounded()))%" },
-                               { value in update { $0.minimum = min(value, 0.95) } }))
-            sub.add(SliderItem(value: curve.maximum,
-                               format: { L("Highest level", "En yüksek seviye") + "  \(Int(($0 * 100).rounded()))%" },
-                               { value in update { $0.maximum = value } }))
-        }
+        return move(base)
     }
 
     func start() {
@@ -317,7 +288,10 @@ final class Controller {
         save()
         restoreModes()
         refresh()
-        OutputDevice.onChange { [unowned self] in updateSoftwareVolume() }
+        OutputDevice.onChange { [unowned self] in
+            updateSoftwareVolume()
+            output = OutputDevice.current
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [unowned self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.restoreModes(); self.refresh() }
@@ -328,7 +302,10 @@ final class Controller {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.connected = []; self.restoreModes(); self.refresh() }
         }
         keys.handler = { [unowned self] in handle($0, fine: $1) }
-        Accessibility.whenTrusted { [unowned self] in keys.start() }
+        Accessibility.whenTrusted { [unowned self] in
+            keys.start()
+            trusted = true
+        }
     }
 }
 
@@ -350,6 +327,23 @@ if CommandLine.arguments.contains("--status") {
     }
     let curve = Curve(gamma: 2.2, minimum: 0.1, maximum: 0.9)
     precondition(abs(curve.position(level: curve.level(0.37)) - 0.37) < 1e-9)
+    // Every slider stop sends a different value, reaches both ends and survives a round trip.
+    for top in [1, 50, 100, 255] {
+        for gamma in [0.4, 0.6, 1, 1.4930836397058824, 1.6, 2.2, 3, 4] {
+            for (low, high) in [(0.0, 1.0), (0.1, 0.9), (0.95, 1.0)] {
+                let curve = Curve(gamma: gamma, minimum: low, maximum: high)
+                let stops = curve.stops(top: top)
+                precondition(zip(stops, stops.dropFirst()).allSatisfy { $0 < $1 })
+                precondition(stops.first == curve.value(0, top: top) && stops.last == curve.value(1, top: top))
+                for index in stops.indices {
+                    let position = curve.position(stop: index, top: top)
+                    precondition(curve.value(position, top: top) == stops[index] && curve.stop(at: position, top: top) == index)
+                }
+            }
+        }
+    }
+    precondition(Curve().stops(top: 50) == Array(0...50))
+    print("slider stops: ok")
     exit(0)
 }
 
@@ -406,8 +400,20 @@ if CommandLine.arguments.contains("--test-tap") {
 }
 
 let controller = Controller()
-let shell = MenuBarApp(symbol: "display", updatePrefix: "display")
+let settingsWindow = SettingsWindow()
+let shell = PanelApp(symbol: "display", updatePrefix: "display", width: 320)
+shell.content = { panelContent(controller) }
+
+if let directory = Preview.directory {
+    renderPreviews(controller, shell, to: directory)
+    exit(0)
+}
+
 shell.onStart = { controller.start() }
 shell.onStop = { controller.software.stop() }
-shell.build = { controller.build($0) }
+shell.willOpen = { controller.reloadScreens() }
+shell.openSettings = {
+    controller.reloadScreens()
+    settingsWindow.show(title: L("Kolay Display Settings", "Kolay Display Ayarları"), settingsContent(controller))
+}
 shell.run()

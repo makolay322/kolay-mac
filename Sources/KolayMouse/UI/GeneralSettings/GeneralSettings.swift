@@ -96,8 +96,8 @@ struct GeneralSettings: View {
 
                 Section {
                     Text(L(
-                        "Based on LinearMouse (MIT License). Updates are in the menu bar menu.",
-                        "LinearMouse (MIT Lisansı) temel alınmıştır. Güncellemeler menü çubuğu menüsündedir."
+                        "Based on LinearMouse (MIT License). Updates are in the gear menu of the menu bar panel.",
+                        "LinearMouse (MIT Lisansı) temel alınmıştır. Güncellemeler menü çubuğu panelindeki dişli menüsündedir."
                     ))
                     .settingsDescriptionStyle()
                 }

@@ -1,10 +1,13 @@
 import Foundation
 
-/// Two languages, picked at call time. "system" follows the Mac's preferred language.
-func L(_ en: String, _ tr: String) -> String {
+/// Two languages, picked at call time. "system" follows the first of
+/// the Mac's preferred languages that the app speaks.
+func L(_ en: String, _ tr: String) -> String { usesTurkish ? tr : en }
+
+var usesTurkish: Bool {
     switch UserDefaults.standard.string(forKey: "language") {
-    case "en": return en
-    case "tr": return tr
-    default: return Locale.preferredLanguages.first?.hasPrefix("tr") == true ? tr : en
+    case "en": return false
+    case "tr": return true
+    default: return Locale.preferredLanguages.first { $0.hasPrefix("tr") || $0.hasPrefix("en") }?.hasPrefix("tr") == true
     }
 }

@@ -16,9 +16,17 @@ enum Snap: UInt32, CaseIterable {
 
     var title: String {
         switch self {
-        case .left: return L("Snap left", "Sola yasla")
-        case .right: return L("Snap right", "Sağa yasla")
-        case .full: return L("Fill screen", "Tam ekran")
+        case .left: return L("Left half", "Sol yarı")
+        case .right: return L("Right half", "Sağ yarı")
+        case .full: return L("Maximize", "Büyüt")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .left: return "rectangle.lefthalf.filled"
+        case .right: return "rectangle.righthalf.filled"
+        case .full: return "rectangle.fill"
         }
     }
 
@@ -44,12 +52,13 @@ enum Snap: UInt32, CaseIterable {
 struct Modifier {
     let id: String
     let symbol: String
+    let name: String
     let carbon: Int
 
     static let all = [
-        Modifier(id: "option", symbol: "⌥", carbon: optionKey),
-        Modifier(id: "command", symbol: "⌘", carbon: cmdKey),
-        Modifier(id: "controlOption", symbol: "⌃⌥", carbon: controlKey | optionKey),
+        Modifier(id: "option", symbol: "⌥", name: "Option", carbon: optionKey),
+        Modifier(id: "command", symbol: "⌘", name: "Command", carbon: cmdKey),
+        Modifier(id: "controlOption", symbol: "⌃⌥", name: "Control Option", carbon: controlKey | optionKey),
     ]
 }
 
@@ -82,8 +91,27 @@ func axValue<T>(_ element: AXUIElement, _ attribute: String, _ type: AXValueType
     return AXValueGetValue(raw as! AXValue, type, &value) ? value : nil
 }
 
+/// The app the user was working in; while our own panel has the focus, the one before it.
+var previousApp: NSRunningApplication?
+
+func trackPreviousApp() {
+    func remember(_ app: NSRunningApplication?) {
+        if let app, app.processIdentifier != getpid() { previousApp = app }
+    }
+    remember(NSWorkspace.shared.frontmostApplication)
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                      object: nil, queue: .main) { note in
+        remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+}
+
+func targetApp() -> NSRunningApplication? {
+    let front = NSWorkspace.shared.frontmostApplication
+    return front?.processIdentifier == getpid() ? previousApp : front ?? previousApp
+}
+
 func focusedWindow() -> (app: AXUIElement, window: AXUIElement)? {
-    guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+    guard let front = targetApp() else { return nil }
     let app = AXUIElementCreateApplication(front.processIdentifier)
     var raw: CFTypeRef?
     guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &raw) == .success,
@@ -144,37 +172,38 @@ if CommandLine.arguments.contains("--self-test") {
     exit(0)
 }
 
-let shell = MenuBarApp(symbol: "rectangle.lefthalf.filled", updatePrefix: "snap")
+let model = SnapModel()
+let shell = PanelApp(symbol: "rectangle.lefthalf.filled", updatePrefix: "snap")
+shell.content = { panelContent(model) }
+
+if let directory = Preview.directory {
+    model.trusted = true
+    Preview.render(shell.panel(), "snap-panel", to: directory)
+    Preview.render(shell.panel(), "snap-panel-dark", dark: true, to: directory)
+    model.trusted = false
+    model.modifiers = Modifier.all.map(\.id)
+    Preview.render(shell.panel(), "snap-panel-no-permission", to: directory)
+    exit(0)
+}
+
+model.snap = { snap in
+    guard Accessibility.isTrusted else { return Accessibility.openSettings() }
+    let target = targetApp()
+    shell.close()
+    apply(snap)
+    // Hand the keyboard back to the app whose window was moved.
+    target?.activate()
+}
+model.modifiersChanged = {
+    configuration.modifiers = $0
+    Settings.save(configuration)
+    registerHotKeys()
+}
+shell.willOpen = { model.trusted = Accessibility.isTrusted }
 shell.onStart = {
+    trackPreviousApp()
     installHandler()
     registerHotKeys()
-    Accessibility.whenTrusted { NSLog("accessibility granted") }
-}
-shell.build = { menu in
-    if !Accessibility.isTrusted {
-        menu.add(ActionItem(L("⚠️ Grant Accessibility permission…", "⚠️ Erişilebilirlik izni ver…")) { Accessibility.openSettings() })
-        menu.addSeparator()
-    }
-    let prefix = Modifier.all.filter { configuration.modifiers.contains($0.id) }.map(\.symbol)
-    for snap in Snap.allCases {
-        let keys = prefix.map { $0 + snap.arrow }.joined(separator: " / ")
-        menu.add(ActionItem("\(snap.title)   \(keys)") {
-            // Let the menu close so the previous app is focused again.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { apply(snap) }
-        })
-    }
-    menu.addSubmenu(L("Shortcut keys", "Kısayol tuşları")) { sub in
-        for modifier in Modifier.all {
-            sub.add(ActionItem("\(modifier.symbol) + ← → ↑", checked: configuration.modifiers.contains(modifier.id)) {
-                if let index = configuration.modifiers.firstIndex(of: modifier.id) {
-                    configuration.modifiers.remove(at: index)
-                } else {
-                    configuration.modifiers.append(modifier.id)
-                }
-                Settings.save(configuration)
-                registerHotKeys()
-            })
-        }
-    }
+    Accessibility.whenTrusted { model.trusted = true }
 }
 shell.run()
