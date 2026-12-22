@@ -4,8 +4,8 @@ import Combine
 import KolayKit
 import UniformTypeIdentifiers
 
-let profilesDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("Kolay EQ for Mac/Profiles", isDirectory: true)
+private let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+let profilesDir = applicationSupport.appendingPathComponent("Kolay EQ/Profiles", isDirectory: true)
 
 final class Model: ObservableObject {
     let defaults = UserDefaults.standard
@@ -43,6 +43,9 @@ final class Model: ObservableObject {
     }
 
     func start() {
+        // The app was called "Kolay EQ for Mac" up to 1.2.0; its profiles move along.
+        try? FileManager.default.moveItem(at: applicationSupport.appendingPathComponent("Kolay EQ for Mac"),
+                                          to: profilesDir.deletingLastPathComponent())
         try? FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
         if deviceUID == nil {
             deviceUID = OutputDevice.defaultUID()

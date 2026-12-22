@@ -99,12 +99,12 @@ private struct MonitorSlider: View {
     var body: some View {
         let curve = controller.curve(key)
         let top = Int(max(controller.maxima[key] ?? 1, 1))
-        // The travel of the slider follows the softness curve.
+        // Linear in the monitor's own steps; the softness curve only shapes the keys.
         StepSlider(control.title, icon: control.symbol,
-                   value: Binding(get: { Int(((controller.configuration.positions[key] ?? 0) * 1000).rounded()) },
-                                  set: { controller.setPosition(key, Double($0) / 1000) }),
-                   in: 0...1000,
-                   format: { percent(Int((Double(curve.value(Double($0) / 1000, top: top)) * 100 / Double(top)).rounded())) })
+                   value: Binding(get: { curve.value(controller.configuration.positions[key] ?? 0, top: top) },
+                                  set: { controller.setValue(key, $0) }),
+                   in: curve.value(0, top: top)...curve.value(1, top: top),
+                   format: { percent(Int((Double($0) * 100 / Double(top)).rounded())) })
     }
 }
 
@@ -200,7 +200,7 @@ private struct DisplaySettings: View {
             if let screen = controller.screen { ScreenPicker(controller: controller, screen: screen) }
             if !entries.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L("How the sliders respond", "Kaydırıcılar nasıl tepki versin?")).font(.headline)
+                    Text(L("How the keys respond", "Tuşlar nasıl tepki versin?")).font(.headline)
                     if entries.count > 1 {
                         Picker("", selection: $controller.edited) {
                             ForEach(entries) { Text($0.control.title).tag($0.control) }
@@ -334,7 +334,7 @@ private struct CurveEditor: View {
     }
 }
 
-/// Slider position from left to right, resulting level from bottom to top.
+/// Travel of the keys from left to right, resulting level from bottom to top.
 private struct CurvePreview: View {
     let curve: Curve
     let position: Double

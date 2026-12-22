@@ -7,7 +7,7 @@ Small menu bar apps for macOS, no dependencies, no telemetry. (*Kolay* is Turkis
 | <img src="Resources/icons/display.png" width="40" alt=""> | **Kolay Display** | Resolution, HiDPI and refresh rate; monitor brightness and volume over DDC with adjustable response curves; media keys; software volume for HDMI/DisplayPort outputs that have no volume control |
 | <img src="Resources/icons/mouse.png" width="40" alt=""> | **Kolay Mouse** | One profile per mouse: scrolling, pointer, side grid and buttons, with every advanced option behind it |
 | <img src="Resources/icons/snap.png" width="40" alt=""> | **Kolay Snap** | Snap the window left, right or fill the screen (⌃⌥ ← → ↑ by default) |
-| <img src="Resources/icons/eq.png" width="40" alt=""> | **Kolay EQ for Mac** | Parametric equaliser for one output device, via Core Audio process taps |
+| <img src="Resources/icons/eq.png" width="40" alt=""> | **Kolay EQ** | Parametric equaliser for one output device, via Core Audio process taps |
 
 Requires Apple Silicon and macOS 14.4 or later.
 
@@ -25,7 +25,7 @@ Then allow, when asked, under **System Settings → Privacy & Security**:
 |---|---|
 | Kolay Snap, Kolay Mouse | Accessibility (Mouse may also ask for Input Monitoring) |
 | Kolay Display | Accessibility (media keys); audio recording (only for software volume) |
-| Kolay EQ for Mac | Screen & System Audio Recording |
+| Kolay EQ | Screen & System Audio Recording |
 
 ## Updates
 

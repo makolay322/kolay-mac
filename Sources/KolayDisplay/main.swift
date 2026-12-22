@@ -34,6 +34,9 @@ final class Controller: ObservableObject {
     @Published var edited = Control.brightness
     @Published var trusted = Accessibility.isTrusted
     var muted: [String: Double] = [:]
+    /// DDC maxima seen since launch, used while a monitor is silent.
+    private var known: [String: UInt16] = [:]
+    private var retry: DispatchWorkItem?
     let software = SoftwareVolume()
     let keys = MediaKeys()
     let osd = OSD()
@@ -48,14 +51,24 @@ final class Controller: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
-    func refresh() {
+    /// Looks for monitors again. Waking up, a monitor may stay silent for several
+    /// seconds: what it could do before is kept, and it is asked again later.
+    func refresh(attempt: Int = 0) {
+        retry?.cancel()
+        retry = nil
         monitors = DDC.discover()
-        maxima = [:]
+        var found: [String: UInt16] = [:]
+        var answered: Set<CGDirectDisplayID> = []
         for monitor in monitors {
             for control in Control.allCases {
-                guard let value = monitor.read(control.vcp) else { continue }
                 let key = key(monitor, control)
-                maxima[key] = value.max
+                guard let value = monitor.read(control.vcp) else {
+                    found[key] = known[key]
+                    continue
+                }
+                if control == .brightness { answered.insert(displayID(monitor)) }
+                found[key] = value.max
+                known[key] = value.max
                 // The monitor is the truth: it may have been changed with its own buttons.
                 let curve = configuration.curves[key] ?? Curve()
                 let level = Double(value.current) / Double(value.max)
@@ -65,8 +78,16 @@ final class Controller: ObservableObject {
                 }
             }
         }
+        maxima = found
         updateSoftwareVolume()
         reloadScreens()
+        let delays: [Double] = [2, 3, 5, 10, 20]
+        let silent = displays().contains { CGDisplayIsBuiltin($0) == 0 && !answered.contains($0) }
+        if attempt < delays.count && silent {
+            let work = DispatchWorkItem { [unowned self] in refresh(attempt: attempt + 1) }
+            retry = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: work)
+        }
     }
 
     /// The display the panel is about: the chosen one, else the first with DDC, else the first.
@@ -141,13 +162,18 @@ final class Controller: ObservableObject {
         save()
     }
 
+    /// The monitor value as a part of its range, as the slider shows it.
+    func fraction(_ monitor: DDC, _ control: Control) -> Double {
+        let key = key(monitor, control), top = Int(maxima[key] ?? 0)
+        return Double(curve(key).value(position(monitor, control), top: top)) / Double(max(top, 1))
+    }
+
     func curve(_ key: String) -> Curve { configuration.curves[key] ?? Curve() }
 
     /// `key` is "<vendor>-<product>-<control>", as in the settings.
-    /// Moves a slider; it settles on a monitor value, and the monitor is only contacted when that changes.
-    func setPosition(_ key: String, _ position: Double) {
+    /// Sets a monitor value; the monitor is only contacted when it changes.
+    func setValue(_ key: String, _ value: Int) {
         let top = Int(maxima[key] ?? 0), curve = curve(key)
-        let value = curve.value(position, top: top)
         guard top > 0, value != curve.value(configuration.positions[key] ?? 0, top: top), let (monitor, control) = target(key)
         else { return objectWillChange.send() }
         set(monitor, control, curve.position(level: Double(value) / Double(top)))
@@ -229,11 +255,14 @@ final class Controller: ObservableObject {
                 ?? CGMainDisplayID()
             guard CGDisplayIsBuiltin(id) == 0,
                   let monitor = monitors.first(where: { displayID($0) == id && maxima[self.key($0, .brightness)] != nil })
-            else { return false }
+            else {
+                if CGDisplayIsBuiltin(id) == 0 && retry == nil { DispatchQueue.main.async { self.refresh() } }
+                return false
+            }
             let brightness = self.key(monitor, .brightness)
             set(monitor, .brightness, moved(position(monitor, .brightness), up: up, fine: fine,
                                             curve: curve(brightness), top: Int(maxima[brightness] ?? 0)))
-            osd.show(symbol: Control.brightness.symbol, value: position(monitor, .brightness), on: id)
+            osd.show(symbol: Control.brightness.symbol, value: fraction(monitor, .brightness), on: id)
             return true
         case .volumeUp, .volumeDown, .mute:
             guard let device = OutputDevice.current else { return false }
@@ -243,7 +272,7 @@ final class Controller: ObservableObject {
                     moved($0, up: up, fine: fine, curve: curve(volume), top: Int(maxima[volume] ?? 0))
                 }
                 set(monitor, .volume, next)
-                osd.show(symbol: next == 0 ? "speaker.slash.fill" : Control.volume.symbol, value: next, on: displayID(monitor))
+                osd.show(symbol: next == 0 ? "speaker.slash.fill" : Control.volume.symbol, value: fraction(monitor, .volume), on: displayID(monitor))
                 return true
             }
             if configuration.softwareVolume && needsSoftwareVolume(device) {
@@ -289,10 +318,12 @@ final class Controller: ObservableObject {
                                                object: nil, queue: .main) { [unowned self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.restoreModes(); self.refresh() }
         }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-                                                          object: nil, queue: .main) { [unowned self] _ in
-            software.stop()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.connected = []; self.restoreModes(); self.refresh() }
+        // Both when the Mac wakes and when only the displays were asleep.
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [unowned self] _ in
+                software.stop()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.connected = []; self.restoreModes(); self.refresh() }
+            }
         }
         keys.handler = { [unowned self] in handle($0, fine: $1) }
         Accessibility.whenTrusted { [unowned self] in
@@ -419,5 +450,11 @@ if let directory = Preview.directory {
 
 shell.onStart = { controller.start() }
 shell.onStop = { controller.software.stop() }
-shell.willOpen = { controller.reloadScreens() }
+shell.willOpen = {
+    controller.reloadScreens()
+    if let screen = controller.screen, !screen.builtIn,
+       screen.monitor.map({ controller.maxima["\($0)-brightness"] == nil }) ?? true {
+        controller.refresh()
+    }
+}
 shell.run()

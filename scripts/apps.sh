@@ -2,7 +2,7 @@
 APPS='display|KolayDisplay|Kolay Display|io.github.makolay322.kolaydisplay
 mouse|KolayMouse|Kolay Mouse|io.github.makolay322.kolaymouse
 snap|KolaySnap|Kolay Snap|io.github.makolay322.kolaysnap
-eq|KolayEQ|Kolay EQ for Mac|io.github.makolay322.kolayeq'
+eq|KolayEQ|Kolay EQ|io.github.makolay322.kolayeq'
 
 app_field() { # app_field <key> <number>
     echo "$APPS" | awk -F'|' -v key="$1" -v n="$2" '$1 == key { print $n }'

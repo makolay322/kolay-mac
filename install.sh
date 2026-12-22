@@ -22,6 +22,7 @@ for key in "$@"; do
     codesign --verify --strict -R="certificate leaf = H\"$CERT_SHA1\"" "$app"
     name="$(basename "$app")"
     pkill -x "$(defaults read "$app/Contents/Info" CFBundleExecutable)" 2>/dev/null || true
+    [ "$key" = eq ] && [ -d "$HOME/Applications/Kolay EQ for Mac.app" ] && mv "$HOME/Applications/Kolay EQ for Mac.app" "$(mktemp -d)/"
     [ -d "$HOME/Applications/$name" ] && mv "$HOME/Applications/$name" "$(mktemp -d)/"
     ditto "$app" "$HOME/Applications/$name"
     open "$HOME/Applications/$name"
