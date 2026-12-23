@@ -58,6 +58,12 @@ final class Model: ObservableObject {
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &devices, .main) { [weak self] _, _ in
             self?.sync()
         }
+        // Kolay Display appearing or leaving changes what the tap has to leave out.
+        var processes = address(kAudioHardwarePropertyProcessObjectList)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &processes, .main) { [weak self] _, _ in
+            guard let self, engine.device != nil, engine.display != Engine.displayProcess else { return }
+            sync()
+        }
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.sync() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
@@ -65,6 +71,7 @@ final class Model: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.sync() }
         }
         sync()
+        publishRunning()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [engine] in
             log.notice("check: callbacks=\(engine.callbacks.pointee) peak=\(engine.peak.pointee)")
         }
@@ -77,15 +84,22 @@ final class Model: ObservableObject {
         if profiles != self.profiles { self.profiles = profiles }
     }
 
+    /// Tells Kolay Display which output is being equalised.
+    func publishRunning() {
+        defaults.set(engine.device?.uid, forKey: "runningDevice")
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("io.github.makolay322.kolay.equaliserChanged"), object: nil, deliverImmediately: true)
+    }
+
     /// Brings the engine in line with the settings; does nothing if already matching.
     func sync() {
-        defer { if running != engine.device { running = engine.device } }
+        defer { if running != engine.device { running = engine.device; publishRunning() } }
         guard enabled, let target = OutputDevice.all().first(where: { $0.uid == deviceUID }) else {
             engine.stop()
             if errorText != nil { errorText = nil }
             return
         }
-        if engine.device == target { return }
+        if engine.device == target && engine.display == Engine.displayProcess { return }
         do {
             applyFilters(sampleRate: target.sampleRate)
             try engine.start(target)

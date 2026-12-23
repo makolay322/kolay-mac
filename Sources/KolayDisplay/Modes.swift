@@ -116,6 +116,21 @@ struct Screen: Identifiable {
     let modes: [Mode]
     /// Physical width, 0 if unknown.
     let millimetres: Double
+    private(set) var recommended: Size?
+    /// At most six sizes in the panel's shape, well spread; always has the current and recommended one.
+    private(set) var shortList: [Size] = []
+
+    init(id: CGDirectDisplayID, name: String, builtIn: Bool, monitor: String?, current: Choice, modes: [Mode], millimetres: Double) {
+        self.id = id
+        self.name = name
+        self.builtIn = builtIn
+        self.monitor = monitor
+        self.current = current
+        self.modes = modes
+        self.millimetres = millimetres
+        recommended = findRecommended()
+        shortList = findShortList()
+    }
 
     var size: Size { Size(width: current.resolution.width, height: current.resolution.height) }
 
@@ -142,7 +157,7 @@ struct Screen: Identifiable {
 
     /// Sharp size whose text comes out closest to its usual physical size (about 95 points per inch;
     /// on built-in panels exactly half the pixels).
-    var recommended: Size? {
+    private func findRecommended() -> Size? {
         let sharp = modes.filter(\.resolution.hiDPI).map(\.resolution)
         let ideal: Double
         if builtIn { ideal = Double(modes.map { $0.resolution.width * ($0.resolution.hiDPI ? 2 : 1) }.max() ?? 0) / 2 }
@@ -158,8 +173,7 @@ struct Screen: Identifiable {
         return abs(size.width * widest.height - size.height * widest.width) <= widest.width
     }
 
-    /// At most six sizes in the panel's shape, well spread; always has the current and recommended one.
-    var shortList: [Size] {
+    private func findShortList() -> [Size] {
         let keep = Set([size, recommended].compactMap { $0 })
         let all = Set(modes.map { Size(width: $0.resolution.width, height: $0.resolution.height) })
         var list = all.filter { keep.contains($0) || ($0.width >= 1024 && matchesPanel($0)) }.sorted { $0.width < $1.width }

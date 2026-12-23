@@ -6,11 +6,11 @@ import KolayKit
 enum Snap: UInt32, CaseIterable {
     case left = 1, right, full
 
-    var keyCode: Int {
+    var keyCodes: [Int] {
         switch self {
-        case .left: return kVK_LeftArrow
-        case .right: return kVK_RightArrow
-        case .full: return kVK_UpArrow
+        case .left: return [kVK_LeftArrow]
+        case .right: return [kVK_RightArrow]
+        case .full: return [kVK_UpArrow, kVK_Return, kVK_ANSI_KeypadEnter]
         }
     }
 
@@ -34,7 +34,7 @@ enum Snap: UInt32, CaseIterable {
         switch self {
         case .left: return "←"
         case .right: return "→"
-        case .full: return "↑"
+        case .full: return "↑/↩"
         }
     }
 
@@ -74,11 +74,14 @@ func registerHotKeys() {
     hotKeys = []
     for (index, modifier) in Modifier.all.enumerated() where configuration.modifiers.contains(modifier.id) {
         for snap in Snap.allCases {
-            var reference: EventHotKeyRef?
-            let id = EventHotKeyID(signature: OSType(0x4B4C5953), id: UInt32(index) * 10 + snap.rawValue)
-            let status = RegisterEventHotKey(UInt32(snap.keyCode), UInt32(modifier.carbon), id,
-                                             GetApplicationEventTarget(), 0, &reference)
-            if status == noErr, let reference { hotKeys.append(reference) } else { NSLog("hot key failed: \(status)") }
+            for (variant, keyCode) in snap.keyCodes.enumerated() {
+                var reference: EventHotKeyRef?
+                // The handler reads the action from the last digit.
+                let id = EventHotKeyID(signature: OSType(0x4B4C5953), id: UInt32(index * 100 + variant * 10) + snap.rawValue)
+                let status = RegisterEventHotKey(UInt32(keyCode), UInt32(modifier.carbon), id,
+                                                 GetApplicationEventTarget(), 0, &reference)
+                if status == noErr, let reference { hotKeys.append(reference) } else { NSLog("hot key failed: \(status)") }
+            }
         }
     }
 }

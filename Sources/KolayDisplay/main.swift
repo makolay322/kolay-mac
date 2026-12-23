@@ -37,6 +37,11 @@ final class Controller: ObservableObject {
     /// DDC maxima seen since launch, used while a monitor is silent.
     private var known: [String: UInt16] = [:]
     private var retry: DispatchWorkItem?
+    private var generation = 0
+    private var refreshing = false
+    private var asleep = false
+    /// Controls set from here since the last refresh started.
+    private var touched: Set<String> = []
     let software = SoftwareVolume()
     let keys = MediaKeys()
     let osd = OSD()
@@ -51,18 +56,35 @@ final class Controller: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
-    /// Looks for monitors again. Waking up, a monitor may stay silent for several
-    /// seconds: what it could do before is kept, and it is asked again later.
+    /// Looks for monitors again, reading them in the background. Waking up, a monitor may stay
+    /// silent for several seconds: what it could do before is kept, and it is asked again later.
     func refresh(attempt: Int = 0) {
         retry?.cancel()
         retry = nil
-        monitors = DDC.discover()
+        generation += 1
+        let mine = generation
+        refreshing = true
+        touched = []
+        DispatchQueue.global(qos: .userInitiated).async {
+            let readings = DDC.discover().map { monitor in
+                (monitor, Control.allCases.map { ($0, monitor.read($0.vcp)) })
+            }
+            DispatchQueue.main.async {
+                guard mine == self.generation else { return }
+                self.apply(readings, attempt: attempt)
+            }
+        }
+    }
+
+    private func apply(_ readings: [(DDC, [(Control, (current: UInt16, max: UInt16)?)])], attempt: Int) {
+        refreshing = false
+        monitors = readings.map { $0.0 }
         var found: [String: UInt16] = [:]
         var answered: Set<CGDirectDisplayID> = []
-        for monitor in monitors {
-            for control in Control.allCases {
+        for (monitor, values) in readings {
+            for (control, value) in values {
                 let key = key(monitor, control)
-                guard let value = monitor.read(control.vcp) else {
+                guard let value else {
                     found[key] = known[key]
                     continue
                 }
@@ -70,10 +92,12 @@ final class Controller: ObservableObject {
                 found[key] = value.max
                 known[key] = value.max
                 // The monitor is the truth: it may have been changed with its own buttons.
+                // Unless it was set from here while being read.
                 let curve = configuration.curves[key] ?? Curve()
                 let level = Double(value.current) / Double(value.max)
                 let stored = configuration.positions[key]
-                if stored == nil || abs(curve.level(stored!) - level) > 0.5 / Double(value.max) + 0.005 {
+                if !touched.contains(key),
+                   stored == nil || abs(curve.level(stored!) - level) > 0.5 / Double(value.max) + 0.005 {
                     configuration.positions[key] = curve.position(level: level)
                 }
             }
@@ -88,6 +112,21 @@ final class Controller: ObservableObject {
             retry = work
             DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: work)
         }
+    }
+
+    /// Looks again unless that is already going on.
+    func refreshIfIdle() {
+        if !refreshing && retry == nil { refresh() }
+    }
+
+    /// Keeps the modes in use when the displays go to sleep, wherever they were chosen.
+    private func rememberModes() {
+        guard !asleep else { return }
+        asleep = true
+        for display in displays() {
+            if let mode = Modes.current(display) { configuration.modes[identity(display)] = mode }
+        }
+        save()
     }
 
     /// The display the panel is about: the chosen one, else the first with DDC, else the first.
@@ -158,6 +197,7 @@ final class Controller: ObservableObject {
         guard let maximum = maxima[key] else { return }
         let position = min(1, max(0, position))
         configuration.positions[key] = position
+        touched.insert(key)
         monitor.write(control.vcp, UInt16((configuration.curves[key] ?? Curve()).level(position) * Double(maximum) + 0.5))
         save()
     }
@@ -235,8 +275,10 @@ final class Controller: ObservableObject {
         guard position < 0.999 else { return software.stop() }
         // Perceived loudness is closer to the square than to the linear amplitude.
         software.gain = Float(position * position)
-        let equaliser = NSRunningApplication
-            .runningApplications(withBundleIdentifier: "io.github.makolay322.kolayeq").map(\.processIdentifier)
+        let identifier = "io.github.makolay322.kolayeq"
+        let equalising = UserDefaults(suiteName: identifier)?.string(forKey: "runningDevice") == device.uid
+        let equaliser = equalising
+            ? NSRunningApplication.runningApplications(withBundleIdentifier: identifier).map(\.processIdentifier) : []
         if !software.start(device, only: SoftwareVolume.equaliser(pids: equaliser)) {
             NSLog("software volume could not start")
         }
@@ -256,7 +298,7 @@ final class Controller: ObservableObject {
             guard CGDisplayIsBuiltin(id) == 0,
                   let monitor = monitors.first(where: { displayID($0) == id && maxima[self.key($0, .brightness)] != nil })
             else {
-                if CGDisplayIsBuiltin(id) == 0 && retry == nil { DispatchQueue.main.async { self.refresh() } }
+                if CGDisplayIsBuiltin(id) == 0 { DispatchQueue.main.async { self.refreshIfIdle() } }
                 return false
             }
             let brightness = self.key(monitor, .brightness)
@@ -312,8 +354,12 @@ final class Controller: ObservableObject {
         refresh()
         OutputDevice.onChange { [unowned self] in
             updateSoftwareVolume()
-            output = OutputDevice.current
+            let current = OutputDevice.current
+            if current != output { output = current }
         }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("io.github.makolay322.kolay.equaliserChanged"), object: nil, queue: .main
+        ) { [unowned self] _ in updateSoftwareVolume() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [unowned self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.restoreModes(); self.refresh() }
@@ -321,8 +367,18 @@ final class Controller: ObservableObject {
         // Both when the Mac wakes and when only the displays were asleep.
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [unowned self] _ in
-                software.stop()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.connected = []; self.restoreModes(); self.refresh() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    self.asleep = false
+                    self.connected = []
+                    self.restoreModes()
+                    self.software.stop() // Rebuilt by the refresh.
+                    self.refresh()
+                }
+            }
+        }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [unowned self] _ in
+                rememberModes()
             }
         }
         keys.handler = { [unowned self] in handle($0, fine: $1) }
@@ -454,7 +510,7 @@ shell.willOpen = {
     controller.reloadScreens()
     if let screen = controller.screen, !screen.builtIn,
        screen.monitor.map({ controller.maxima["\($0)-brightness"] == nil }) ?? true {
-        controller.refresh()
+        controller.refreshIfIdle()
     }
 }
 shell.run()

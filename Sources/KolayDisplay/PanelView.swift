@@ -73,7 +73,8 @@ private struct LevelControls: View {
                 Button(L("Try again", "Yeniden dene")) { controller.refresh() }
             }
         }
-        if let key = supported(.volume) {
+        if let key = supported(.volume), let device = controller.output, let monitor = controller.audioMonitor(device),
+           controller.key(monitor, .volume) == key {
             MonitorSlider(controller: controller, control: .volume, key: key)
         }
         if let device = controller.output, controller.needsSoftwareVolume(device) {

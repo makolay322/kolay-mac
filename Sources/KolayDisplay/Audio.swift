@@ -49,7 +49,9 @@ struct OutputDevice: Equatable {
     }
 
     static func onChange(_ handler: @escaping () -> Void) {
-        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices] {
+        // The process list: the equaliser starting or quitting changes what has to be tapped.
+        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices,
+                         kAudioHardwarePropertyProcessObjectList] {
             var a = address(selector)
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in handler() }
         }
@@ -89,7 +91,7 @@ final class SoftwareVolume {
         return object
     }
 
-    /// The process to tap: Kolay EQ when it runs (it already mutes and replays every
+    /// The process to tap: Kolay EQ when it equalises this output (it already mutes and replays every
     /// other app, so tapping them as well would double the sound), otherwise everything.
     static func equaliser(pids: [pid_t]) -> AudioObjectID {
         pids.map(processObject).first { $0 != kAudioObjectUnknown } ?? AudioObjectID(kAudioObjectUnknown)

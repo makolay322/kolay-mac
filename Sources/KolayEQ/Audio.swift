@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 import os
@@ -57,6 +58,8 @@ struct OutputDevice: Equatable {
 final class Engine {
     let processor = Processor()
     private(set) var device: OutputDevice?
+    /// Kolay Display's process, left out of the tap: it replays our sound at another volume.
+    private(set) var display = AudioObjectID(kAudioObjectUnknown)
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
@@ -68,18 +71,31 @@ final class Engine {
         if status != noErr { throw EQError(L("\(what) failed (\(status))", "\(what) başarısız (\(status))")) }
     }
 
+    static func processObject(_ pid: pid_t) -> AudioObjectID {
+        var a = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        var pid = pid, object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a,
+                                   UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object)
+        return object
+    }
+
+    static var displayProcess: AudioObjectID {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.makolay322.kolaydisplay")
+            .map { processObject($0.processIdentifier) }.first { $0 != kAudioObjectUnknown }
+            ?? AudioObjectID(kAudioObjectUnknown)
+    }
+
     func start(_ target: OutputDevice) throws {
         stop()
         do {
             // Tapping our own output would feed back, so refuse to start without our process object.
-            var a = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
-            var pid = getpid(), me = AudioObjectID(kAudioObjectUnknown)
-            var size = UInt32(MemoryLayout<AudioObjectID>.size)
-            try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a,
-                      UInt32(MemoryLayout<pid_t>.size), &pid, &size, &me), L("Process lookup", "Süreç sorgusu"))
+            let me = Self.processObject(getpid())
             guard me != kAudioObjectUnknown else { throw EQError(L("Process object not found", "Süreç nesnesi bulunamadı")) }
 
-            let description = CATapDescription(__excludingProcesses: [NSNumber(value: me)],
+            display = Self.displayProcess
+            let excluded = [me, display].filter { $0 != kAudioObjectUnknown }.map { NSNumber(value: $0) }
+            let description = CATapDescription(__excludingProcesses: excluded,
                                                andDeviceUID: target.uid, withStream: 0)
             description.name = "Kolay EQ"
             description.isPrivate = true

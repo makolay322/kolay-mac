@@ -4,7 +4,8 @@ import AppKit
 final class OSD {
     private var panel: NSPanel?
     private let icon = NSImageView()
-    private let bar = NSProgressIndicator()
+    private let fill = NSView()
+    private static let barWidth: CGFloat = 172
     private var hide: DispatchWorkItem?
 
     func show(symbol: String, value: Double, on display: CGDirectDisplayID) {
@@ -12,7 +13,7 @@ final class OSD {
         self.panel = panel
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 18, weight: .medium))
-        bar.doubleValue = value
+        fill.frame.size.width = Self.barWidth * min(1, max(0, value))
         let screen = NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
         } ?? NSScreen.main
@@ -41,12 +42,17 @@ final class OSD {
         background.layer?.cornerRadius = 14
         background.layer?.masksToBounds = true
         icon.frame = NSRect(x: 12, y: 10, width: 30, height: 24)
-        bar.isIndeterminate = false
-        bar.minValue = 0
-        bar.maxValue = 1
-        bar.frame = NSRect(x: 52, y: 12, width: 172, height: 20)
+        let track = NSView(frame: NSRect(x: 52, y: 19, width: Self.barWidth, height: 6))
+        track.wantsLayer = true
+        track.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+        track.layer?.cornerRadius = 3
+        track.layer?.masksToBounds = true
+        fill.frame = NSRect(x: 0, y: 0, width: 0, height: 6)
+        fill.wantsLayer = true
+        fill.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        track.addSubview(fill)
         background.addSubview(icon)
-        background.addSubview(bar)
+        background.addSubview(track)
         panel.contentView = background
         return panel
     }

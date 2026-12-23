@@ -59,14 +59,14 @@ private struct SnapPanel: View {
 
     private var hint: String {
         if model.modifiers.isEmpty {
-            return L("Shortcuts are off. Pick a key to use it with ← ↑ →.", "Kısayollar kapalı. ← ↑ → ile kullanmak için bir tuş seç.")
+            return L("Shortcuts are off. Pick a key to use it with ← ↑ → ↩.", "Kısayollar kapalı. ← ↑ → ↩ ile kullanmak için bir tuş seç.")
         }
         if model.modifiers.contains("option") || model.modifiers.contains("command") {
-            return L("Hold the key and press ← ↑ →. ⌥ and ⌘ no longer move the cursor in text.",
-                     "Tuşu basılı tutup ← ↑ → tuşuna bas. ⌥ ve ⌘ seçiliyken metinde imleci atlatma kısayolu çalışmaz.")
+            return L("Hold the key and press ← ↑ → or ↩. With ⌥ or ⌘, other apps lose these arrow and Return shortcuts (like ⌘↩ to send).",
+                     "Tuşu basılı tutup ← ↑ → veya ↩ tuşuna bas. ⌥ ve ⌘ seçiliyken diğer uygulamalarda bu ok ve Enter kısayolları (ör. ⌘↩ ile gönderme) çalışmaz.")
         }
-        return L("Hold the keys and press ← ↑ →. You can pick more than one.",
-                 "Tuşları basılı tutup ← ↑ → tuşuna bas. Birden fazla seçebilirsin.")
+        return L("Hold the keys and press ← ↑ → or ↩. You can pick more than one.",
+                 "Tuşları basılı tutup ← ↑ → veya ↩ tuşuna bas. Birden fazla seçebilirsin.")
     }
 }
 
