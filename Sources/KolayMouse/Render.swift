@@ -40,7 +40,7 @@ func renderPreviews(to path: String?) -> Int32 {
         let status = AppStatus()
         let shell = PanelApp()
         func show(_ store: MouseStore) {
-            shell.modules = [Module("mouse", "Fare", symbol: "computermouse", width: 520) { AnyView(MousePanel(store: store, status: status)) }]
+            shell.modules = [Module("mouse", "Fare", symbol: "computermouse") { AnyView(MousePanel(store: store, status: status)) }]
         }
         show(store)
 

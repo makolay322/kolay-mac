@@ -134,7 +134,7 @@ private struct EQSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("Headphone profiles", "Kulaklık profilleri")).font(.headline)
+                Text(L("Headphone profiles", "Kulaklık profilleri")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 Card {
                     ProfilePicker(model: model)
                     Hint(L("Accepts parametric EQ text files (.txt) in Equalizer APO format, for example from AutoEq.",
@@ -148,7 +148,7 @@ private struct EQSettings: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("Language", "Dil")).font(.headline)
+                Text(L("Language", "Dil")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 Picker("", selection: Binding(get: { model.language }, set: { model.language = $0 })) {
                     Text(L("System", "Sistem")).tag("system")
                     Text("English").tag("en")

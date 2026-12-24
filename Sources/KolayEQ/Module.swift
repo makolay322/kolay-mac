@@ -246,7 +246,7 @@ public enum EQTool {
 
     public static func module(_ shell: PanelApp) -> Module {
         let model = Model()
-        var module = Module("eq", title, symbol: "slider.vertical.3", width: 320) { panelContent(model) }
+        var module = Module("eq", title, symbol: "slider.vertical.3") { panelContent(model) }
         module.settings = { settingsContent(model) }
         model.importFile = {
             shell.close()
@@ -261,7 +261,7 @@ public enum EQTool {
     public static func render(to directory: URL) {
         let model = Model()
         let shell = PanelApp()
-        var module = Module("eq", title, symbol: "slider.vertical.3", width: 320) { panelContent(model) }
+        var module = Module("eq", title, symbol: "slider.vertical.3") { panelContent(model) }
         module.settings = { settingsContent(model) }
         shell.modules = [module]
         renderPreviews(model, shell, to: directory)

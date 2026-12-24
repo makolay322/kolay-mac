@@ -198,16 +198,17 @@ struct ProfilePage: View {
                 ForEach(Array(Self.sideButtons.enumerated()), id: \.element) { index, button in
                     let action = profile.action(ofButton: button)
                     Button { choosing = button } label: {
-                        HStack(spacing: 8) {
-                            Text("\(index + 1)").font(.headline).monospacedDigit().frame(width: 22)
+                        HStack(spacing: 4) {
+                            Text("\(index + 1)").font(.headline).monospacedDigit().frame(width: 18)
                                 .foregroundStyle(action == nil ? Color.secondary : .accentColor)
                             Text(actionTitle(button, default: L("Not assigned", "Atanmadı")))
                                 .foregroundStyle(action == nil ? .secondary : .primary)
                                 .lineLimit(2)
+                                .minimumScaleFactor(0.85)
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())

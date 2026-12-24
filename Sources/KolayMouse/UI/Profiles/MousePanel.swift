@@ -126,7 +126,7 @@ struct AdvancedPage: View {
                 case .general: GeneralSettings()
                 }
             }
-            .frame(height: min(500, (NSScreen.main?.visibleFrame.height ?? 800) - 190))
+            .frame(maxHeight: .infinity)
         }
     }
 }

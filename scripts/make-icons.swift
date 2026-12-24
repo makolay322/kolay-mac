@@ -43,11 +43,18 @@ let icons: [(name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void
     }),
 ]
 
-// The app itself: the four tools as tiles.
-let app: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void) = ("mac", 0xD9C6E8, 0x3F1D40, { ink, _ in
-    for (index, position) in [(96, 96), (272, 96), (96, 272), (272, 272)].enumerated() {
-        box(CGFloat(position.0), CGFloat(position.1), 144, 144, 34, color([0x6B3E0C, 0x1F5A2A, 0x1C3D7A, 0x7A2A1C][index]))
+// The app itself: an arch and a bowl hooked into each other, each with its dot.
+let app: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void) = ("mac", 0xF6E3D3, 0x3F1D40, { ink, _ in
+    let accent = color(0xA8481F)
+    for (x, start, fill) in [(CGFloat(204), CGFloat(180), ink), (308, 0, accent)] {
+        let half = NSBezierPath()
+        half.appendArc(withCenter: NSPoint(x: x, y: 256), radius: 104, startAngle: start, endAngle: start + 180)
+        half.lineWidth = 72
+        fill.setStroke()
+        half.stroke()
     }
+    box(168, 334, 72, 72, 36, accent)
+    box(272, 106, 72, 72, 36, ink)
 })
 
 let output = URL(fileURLWithPath: CommandLine.arguments[1])

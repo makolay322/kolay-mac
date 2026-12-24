@@ -23,7 +23,6 @@ public struct Module {
     public var title: String
     /// Its picture in the module switcher.
     public var symbol: String
-    public var width: CGFloat
     public var content: () -> AnyView
     public var extraTabs: [PanelTab] = []
     public var settings: (() -> AnyView)?
@@ -36,11 +35,10 @@ public struct Module {
     /// For cleanup that cannot finish inside `stop`.
     public var shouldTerminate: ((NSApplication) -> NSApplication.TerminateReply)?
 
-    public init(_ id: String, _ title: String, symbol: String, width: CGFloat = 300, content: @escaping () -> AnyView) {
+    public init(_ id: String, _ title: String, symbol: String, content: @escaping () -> AnyView) {
         self.id = id
         self.title = title
         self.symbol = symbol
-        self.width = width
         self.content = content
     }
 
@@ -52,13 +50,16 @@ public struct Module {
 /// Which page is showing.
 public final class PanelState: ObservableObject {
     @Published public var tab = ""
-    @Published fileprivate var height: CGFloat = 0
 }
 
 /// The menu bar shell. Every module lives in one panel, next to a settings page.
 /// It closes when the pointer leaves it or on a click elsewhere.
 public final class PanelApp: NSObject, NSApplicationDelegate {
     public static let settingsTab = "settings"
+    /// One size for every page, so nothing moves when you switch between them.
+    static var size: CGSize {
+        CGSize(width: 380, height: min(540, (NSScreen.main?.visibleFrame.height ?? 800) - 100))
+    }
 
     public var modules: [Module] = [] {
         didSet { if state.tab.isEmpty { state.tab = modules.first?.id ?? Self.settingsTab } }
@@ -70,7 +71,6 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
     public private(set) var statusItem: NSStatusItem?
     public let state = PanelState()
 
-    private let symbol: String
     private let updater: Updater
     private let popover = NSPopover()
     private var monitor: Any?
@@ -79,8 +79,7 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
     private var outsideSince: Date?
     private var menusOpen = 0
 
-    public init(symbol: String = "square.grid.2x2", updatePrefix: String = "mac") {
-        self.symbol = symbol
+    public init(updatePrefix: String = "mac") {
         updater = Updater(prefix: updatePrefix)
         super.init()
     }
@@ -97,7 +96,7 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: Bundle.main.name)
+        item.button?.image = menuBarImage()
         item.button?.target = self
         item.button?.action = #selector(toggle)
         statusItem = item
@@ -207,6 +206,25 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The mark of the app icon in one colour, so that it follows the menu bar.
+private func menuBarImage() -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+        NSColor.black.set()
+        for (x, start) in [(CGFloat(6.8), CGFloat(180)), (11.2, 0)] {
+            let half = NSBezierPath()
+            half.appendArc(withCenter: NSPoint(x: x, y: 9), radius: 4.3, startAngle: start, endAngle: start + 180)
+            half.lineWidth = 3
+            half.stroke()
+        }
+        NSBezierPath(ovalIn: NSRect(x: 5.3, y: 12.3, width: 3, height: 3)).fill()
+        NSBezierPath(ovalIn: NSRect(x: 9.7, y: 2.7, width: 3, height: 3)).fill()
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = Bundle.main.name
+    return image
+}
+
 private struct PanelFrame: View {
     let shell: PanelApp
     @ObservedObject var state: PanelState
@@ -217,7 +235,7 @@ private struct PanelFrame: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(Bundle.main.name).font(.headline)
+                Text(module?.title ?? L("Settings", "Ayarlar")).font(.title3.weight(.semibold))
                 Spacer()
                 Picker("", selection: Binding(get: { module?.id ?? PanelApp.settingsTab }, set: { state.tab = $0 })) {
                     ForEach(shell.modules, id: \.id) { entry in
@@ -242,7 +260,9 @@ private struct PanelFrame: View {
             page
         }
         .padding(12)
-        .frame(width: module?.width ?? 340)
+        // Previews draw the whole page; the real panel scrolls inside a fixed frame.
+        .frame(width: PanelApp.size.width)
+        .frame(minHeight: PanelApp.size.height, maxHeight: scrolls ? PanelApp.size.height : nil, alignment: .top)
     }
 
     @ViewBuilder private var page: some View {
@@ -263,18 +283,20 @@ private struct PanelFrame: View {
 
     private func column(_ content: AnyView) -> some View {
         VStack(alignment: .leading, spacing: 8) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var settingsPage: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(shell.modules, id: \.id) { module in
                 if let settings = module.settings {
-                    Text(module.title).font(.subheadline.weight(.semibold))
+                    Text(module.title).font(.headline)
                     settings()
+                    Divider().padding(.vertical, 4)
                 }
             }
             if !shell.switches.isEmpty {
-                Text(L("Tools", "Araçlar")).font(.subheadline.weight(.semibold))
+                Text(L("Tools", "Araçlar")).font(.headline)
                 Card {
                     ForEach(shell.switches, id: \.id) { entry in
                         Toggle(isOn: Binding(get: { Module.isEnabled(entry.id) }, set: { shell.setModule(entry.id, $0) })) {
@@ -299,28 +321,14 @@ private struct PanelFrame: View {
             }
         }
     }
-    /// As tall as the content, but never taller than the screen.
     @ViewBuilder private func scrolled<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if scrolls {
-            let limit = (NSScreen.main?.visibleFrame.height ?? 800) - 100
-            ScrollView {
-                content().background(GeometryReader { area in
-                    Color.clear.preference(key: HeightKey.self, value: area.size.height)
-                })
-            }
-            .frame(height: state.height > 0 ? min(state.height, limit) : min(500, limit))
-            .onPreferenceChange(HeightKey.self) { height in
-                if abs(state.height - height) > 0.5 { DispatchQueue.main.async { state.height = height } }
-            }
+            ScrollView { content().frame(maxWidth: .infinity, alignment: .topLeading) }
+                .frame(maxHeight: .infinity)
         } else {
             content()
         }
     }
-}
-
-private struct HeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// A rounded group inside a panel.

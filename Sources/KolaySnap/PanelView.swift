@@ -28,7 +28,7 @@ private struct SnapPanel: View {
                 Label(L("Permission needed", "İzin gerekiyor"), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                 Hint(L("macOS lets an app move windows only if you allow it under Accessibility.",
-                       "macOS, pencereleri taşımak için Erişilebilirlik izni ister. Listede Kolay Snap'i aç."))
+                       "macOS, pencereleri taşımak için Erişilebilirlik izni ister. Listede Kolay Mac'i aç."))
                 Button(L("Open Accessibility settings", "Erişilebilirlik ayarlarını aç")) { Accessibility.openSettings() }
             }
         }

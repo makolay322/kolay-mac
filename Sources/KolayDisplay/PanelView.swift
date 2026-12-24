@@ -15,8 +15,8 @@ private struct DisplayPanel: View {
             Card {
                 Label(L("Permission needed for the keys", "Tuşlar için izin gerekiyor"), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Hint(L("The brightness and volume keys work once Kolay Display is allowed under Accessibility.",
-                       "Parlaklık ve ses tuşları, Erişilebilirlik listesinde Kolay Display açılınca çalışır."))
+                Hint(L("The brightness and volume keys work once Kolay Mac is allowed under Accessibility.",
+                       "Parlaklık ve ses tuşları, Erişilebilirlik listesinde Kolay Mac açılınca çalışır."))
                 Button(L("Open Accessibility settings", "Erişilebilirlik ayarlarını aç")) { Accessibility.openSettings() }
             }
         }
@@ -201,7 +201,7 @@ private struct DisplaySettings: View {
             if let screen = controller.screen { ScreenPicker(controller: controller, screen: screen) }
             if !entries.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L("How the keys respond", "Tuşlar nasıl tepki versin?")).font(.headline)
+                    Text(L("How the keys respond", "Tuşlar nasıl tepki versin?")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     if entries.count > 1 {
                         Picker("", selection: $controller.edited) {
                             ForEach(entries) { Text($0.control.title).tag($0.control) }
@@ -215,7 +215,7 @@ private struct DisplaySettings: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("Keys and sound", "Tuşlar ve ses")).font(.headline)
+                Text(L("Keys and sound", "Tuşlar ve ses")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 Card {
                     SwitchRow(L("Brightness and volume keys control the monitor", "Parlaklık ve ses tuşları monitörü ayarlasın"),
                               L("Hold ⇧⌥ for the smallest step.", "En küçük adım için ⇧⌥ ile birlikte bas."),
@@ -232,7 +232,7 @@ private struct DisplaySettings: View {
             }
             if let screen = controller.screen {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Other resolutions", "Diğer çözünürlükler")).font(.headline)
+                    Text(L("Other resolutions", "Diğer çözünürlükler")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     Card {
                         Picker(L("Resolution", "Çözünürlük"), selection: Binding(get: { screen.current.resolution }, set: { resolution in
                             let modes = screen.modes.filter { $0.resolution == resolution }

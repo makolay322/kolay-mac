@@ -506,7 +506,7 @@ public enum DisplayTool {
 
     public static func module(_ shell: PanelApp) -> Module {
         let controller = Controller()
-        var module = Module("display", title, symbol: "display", width: 340) { panelContent(controller) }
+        var module = Module("display", title, symbol: "display") { panelContent(controller) }
         module.settings = { settingsContent(controller) }
         module.start = { controller.start() }
         module.stop = { controller.software.stop() }
@@ -523,7 +523,7 @@ public enum DisplayTool {
     public static func render(to directory: URL) {
         let controller = Controller()
         let shell = PanelApp()
-        var module = Module("display", title, symbol: "display", width: 340) { panelContent(controller) }
+        var module = Module("display", title, symbol: "display") { panelContent(controller) }
         module.settings = { settingsContent(controller) }
         shell.modules = [module]
         renderPreviews(controller, shell, to: directory)

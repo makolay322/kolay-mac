@@ -47,7 +47,7 @@ final class AppController: NSObject {
 
     func module(_ app: PanelApp) -> Module {
         shell = app
-        var module = Module("mouse", MouseTool.title, symbol: "computermouse", width: 520) { [unowned self, unowned app] in
+        var module = Module("mouse", MouseTool.title, symbol: "computermouse") { [unowned self, unowned app] in
             AnyView(MousePanel(store: .shared, status: status) { page, mouse in
                 AdvancedSettings.select(page, for: mouse)
                 app.state.tab = "advanced"
@@ -164,15 +164,15 @@ final class AppController: NSObject {
     var pauseReason: String? {
         guard ready else { return nil }
         if admission.linearMouseRunning {
-            return L("Paused: LinearMouse is running. Quit it to use Kolay Mouse.",
-                     "Duraklatıldı: LinearMouse çalışıyor. Kolay Mouse için LinearMouse'tan çıkın.")
+            return L("Paused: LinearMouse is running. Quit it to use Kolay Mac.",
+                     "Duraklatıldı: LinearMouse çalışıyor. Kolay Mac için LinearMouse'tan çıkın.")
         }
         if !admission.enabled {
             return L("Turned off: every mouse behaves as macOS sets it.", "Kapalı: bütün fareler macOS ayarlarıyla çalışıyor.")
         }
         if eventTapFailed {
-            return L("Kolay Mouse could not access the mouse. Restarting it usually helps.",
-                     "Kolay Mouse fareye erişemedi. Yeniden başlatmak genelde çözer.")
+            return L("Kolay Mac could not access the mouse. Restarting it usually helps.",
+                     "Kolay Mac fareye erişemedi. Yeniden başlatmak genelde çözer.")
         }
         if !admission.permitted {
             return L("Waiting for permission: allow Kolay Mac under Accessibility in System Settings.",
