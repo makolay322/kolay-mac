@@ -43,6 +43,13 @@ let icons: [(name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void
     }),
 ]
 
+// The app itself: the four tools as tiles.
+let app: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void) = ("mac", 0xD9C6E8, 0x3F1D40, { ink, _ in
+    for (index, position) in [(96, 96), (272, 96), (96, 272), (272, 272)].enumerated() {
+        box(CGFloat(position.0), CGFloat(position.1), 144, 144, 34, color([0x6B3E0C, 0x1F5A2A, 0x1C3D7A, 0x7A2A1C][index]))
+    }
+})
+
 let output = URL(fileURLWithPath: CommandLine.arguments[1])
 
 func render(_ icon: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void), _ pixels: Int) -> Data {
@@ -65,7 +72,7 @@ func render(_ icon: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor)
     return bitmap.representation(using: .png, properties: [:])!
 }
 
-for icon in icons {
+for icon in icons + [app] {
     let set = output.appendingPathComponent("\(icon.name).iconset")
     try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
     for size in [16, 32, 128, 256, 512] {

@@ -58,12 +58,6 @@ final class Model: ObservableObject {
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &devices, .main) { [weak self] _, _ in
             self?.sync()
         }
-        // Kolay Display appearing or leaving changes what the tap has to leave out.
-        var processes = address(kAudioHardwarePropertyProcessObjectList)
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &processes, .main) { [weak self] _, _ in
-            guard let self, engine.device != nil, engine.display != Engine.displayProcess else { return }
-            sync()
-        }
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.sync() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
@@ -71,7 +65,6 @@ final class Model: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.sync() }
         }
         sync()
-        publishRunning()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [engine] in
             log.notice("check: callbacks=\(engine.callbacks.pointee) peak=\(engine.peak.pointee)")
         }
@@ -84,22 +77,18 @@ final class Model: ObservableObject {
         if profiles != self.profiles { self.profiles = profiles }
     }
 
-    /// Tells Kolay Display which output is being equalised.
-    func publishRunning() {
-        defaults.set(engine.device?.uid, forKey: "runningDevice")
-        DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name("io.github.makolay322.kolay.equaliserChanged"), object: nil, deliverImmediately: true)
-    }
-
     /// Brings the engine in line with the settings; does nothing if already matching.
     func sync() {
-        defer { if running != engine.device { running = engine.device; publishRunning() } }
+        defer {
+            SharedAudio.equaliserDevice = engine.device?.uid
+            if running != engine.device { running = engine.device }
+        }
         guard enabled, let target = OutputDevice.all().first(where: { $0.uid == deviceUID }) else {
             engine.stop()
             if errorText != nil { errorText = nil }
             return
         }
-        if engine.device == target && engine.display == Engine.displayProcess { return }
+        if engine.device == target { return }
         do {
             applyFilters(sampleRate: target.sampleRate)
             try engine.start(target)
@@ -213,68 +202,68 @@ final class Model: ObservableObject {
     }
 }
 
-// `KolayEQ --test file.txt...` verifies the filters without touching any audio device.
-if CommandLine.arguments.dropFirst().first == "--test" {
-    var failed = false
-    let rate = 48000.0
-    for path in CommandLine.arguments.dropFirst(2) {
-        do {
-            let profile = try Profile.parse(String(contentsOfFile: path, encoding: .utf8))
-            for bass in [0.0, 6.0] {
-                let chain = Chain(profile: profile, bass: bass, sampleRate: rate)
-                let processor = Processor()
-                processor.update(chain)
-                processor.prepare()
-                // Feed sines and compare the measured gain with the theoretical curve.
-                var worst = 0.0
-                for f in [30.0, 100, 1000, 5000, 12000] {
-                    processor.reset()
-                    let n = 96000
-                    let input = (0..<n).map { Float(0.5 * sin(2 * .pi * f * Double($0) / rate)) }
-                    var output = [Float](repeating: 0, count: n)
-                    processor.process(input, &output, frames: n, inStride: 1, outStride: 1, channel: 0)
-                    let rms = output[(n / 2)...].reduce(0.0) { $0 + Double($1 * $1) } / Double(n / 2)
-                    let measured = 20 * log10(rms.squareRoot() / (0.5 / 2.0.squareRoot()))
-                    let expected = chain.preampDB + chain.biquads.reduce(0) { $0 + $1.magnitudeDB(f, sampleRate: rate) }
-                    worst = max(worst, abs(measured - expected))
+public enum EQTool {
+    public static var title: String { L("Sound", "Ses") }
+
+    /// `--test file.txt...` verifies the filters without touching any audio device, then exits.
+    public static func commandLine() {
+        if CommandLine.arguments.dropFirst().first == "--test" {
+            var failed = false
+            let rate = 48000.0
+            for path in CommandLine.arguments.dropFirst(2) {
+                do {
+                    let profile = try Profile.parse(String(contentsOfFile: path, encoding: .utf8))
+                    for bass in [0.0, 6.0] {
+                        let chain = Chain(profile: profile, bass: bass, sampleRate: rate)
+                        let processor = Processor()
+                        processor.update(chain)
+                        processor.prepare()
+                        // Feed sines and compare the measured gain with the theoretical curve.
+                        var worst = 0.0
+                        for f in [30.0, 100, 1000, 5000, 12000] {
+                            processor.reset()
+                            let n = 96000
+                            let input = (0..<n).map { Float(0.5 * sin(2 * .pi * f * Double($0) / rate)) }
+                            var output = [Float](repeating: 0, count: n)
+                            processor.process(input, &output, frames: n, inStride: 1, outStride: 1, channel: 0)
+                            let rms = output[(n / 2)...].reduce(0.0) { $0 + Double($1 * $1) } / Double(n / 2)
+                            let measured = 20 * log10(rms.squareRoot() / (0.5 / 2.0.squareRoot()))
+                            let expected = chain.preampDB + chain.biquads.reduce(0) { $0 + $1.magnitudeDB(f, sampleRate: rate) }
+                            worst = max(worst, abs(measured - expected))
+                        }
+                        if worst > 0.1 { failed = true }
+                        print(String(format: "%@ bass %+.0f: %d filters, preamp %.1f dB, max error %.3f dB",
+                                     (path as NSString).lastPathComponent, bass, chain.biquads.count, chain.preampDB, worst))
+                    }
+                } catch {
+                    failed = true
+                    print("\(path): \(error.localizedDescription)")
                 }
-                if worst > 0.1 { failed = true }
-                print(String(format: "%@ bass %+.0f: %d filters, preamp %.1f dB, max error %.3f dB",
-                             (path as NSString).lastPathComponent, bass, chain.biquads.count, chain.preampDB, worst))
             }
-        } catch {
-            failed = true
-            print("\(path): \(error.localizedDescription)")
+            exit(failed ? 1 : 0)
         }
     }
-    exit(failed ? 1 : 0)
-}
 
-let model = Model()
-let shell = PanelApp(symbol: "slider.vertical.3", updatePrefix: "eq", width: 320)
-shell.mainTitle = L("Sound", "Ses")
-shell.turkish = { usesTurkish }
-shell.content = { panelContent(model) }
-shell.settings = { settingsContent(model) }
+    public static func module(_ shell: PanelApp) -> Module {
+        let model = Model()
+        var module = Module("eq", title, symbol: "slider.vertical.3", width: 320) { panelContent(model) }
+        module.settings = { settingsContent(model) }
+        model.importFile = {
+            shell.close()
+            model.importProfiles()
+        }
+        module.start = { model.start() }
+        module.stop = { model.engine.stop() }
+        module.willOpen = { model.reloadLists() }
+        return module
+    }
 
-if let directory = Preview.directory {
-    renderPreviews(shell, to: directory)
-    exit(0)
+    public static func render(to directory: URL) {
+        let model = Model()
+        let shell = PanelApp()
+        var module = Module("eq", title, symbol: "slider.vertical.3", width: 320) { panelContent(model) }
+        module.settings = { settingsContent(model) }
+        shell.modules = [module]
+        renderPreviews(model, shell, to: directory)
+    }
 }
-
-model.importFile = {
-    shell.close()
-    model.importProfiles()
-}
-shell.onStart = {
-    model.start()
-    log.notice("launch at login: \(LoginItem.isEnabled)")
-}
-shell.onStop = { model.engine.stop() }
-shell.willOpen = { model.reloadLists() }
-// Earlier versions kept their own "login item is set up" flag; without this a login item
-// that was turned off would come back.
-if UserDefaults.standard.bool(forKey: "loginConfigured") {
-    UserDefaults.standard.set(true, forKey: "loginItemInitialised")
-}
-shell.run()

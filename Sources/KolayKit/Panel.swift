@@ -17,38 +17,57 @@ public struct PanelTab {
     }
 }
 
+/// One tool of the app: a main page, optional extra pages and its part of the settings.
+public struct Module {
+    public let id: String
+    public var title: String
+    /// Its picture in the module switcher.
+    public var symbol: String
+    public var width: CGFloat
+    public var content: () -> AnyView
+    public var extraTabs: [PanelTab] = []
+    public var settings: (() -> AnyView)?
+    /// Refresh state here; called right before the panel is shown.
+    public var willOpen: () -> Void = {}
+    /// True keeps the panel open although the pointer is elsewhere.
+    public var holdsOpen: () -> Bool = { false }
+    public var start: () -> Void = {}
+    public var stop: () -> Void = {}
+    /// For cleanup that cannot finish inside `stop`.
+    public var shouldTerminate: ((NSApplication) -> NSApplication.TerminateReply)?
+
+    public init(_ id: String, _ title: String, symbol: String, width: CGFloat = 300, content: @escaping () -> AnyView) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.width = width
+        self.content = content
+    }
+
+    private static func key(_ id: String) -> String { "module.\(id)" }
+    public static func isEnabled(_ id: String) -> Bool { UserDefaults.standard.object(forKey: key(id)) as? Bool ?? true }
+    static func setEnabled(_ id: String, _ on: Bool) { UserDefaults.standard.set(on, forKey: key(id)) }
+}
+
 /// Which page is showing.
 public final class PanelState: ObservableObject {
-    @Published public var tab = PanelApp.mainTab
+    @Published public var tab = ""
     @Published fileprivate var height: CGFloat = 0
 }
 
-/// Menu bar shell shared by all Kolay apps. Everything lives in one panel: the main
-/// page, optional extra pages and a settings page. It closes when the pointer leaves
-/// it, on a click elsewhere, or when the panel of another Kolay app opens.
+/// The menu bar shell. Every module lives in one panel, next to a settings page.
+/// It closes when the pointer leaves it or on a click elsewhere.
 public final class PanelApp: NSObject, NSApplicationDelegate {
-    public static let mainTab = "main"
     public static let settingsTab = "settings"
-    private static let opened = Notification.Name("io.github.makolay322.kolay.panelOpened")
 
+    public var modules: [Module] = [] {
+        didSet { if state.tab.isEmpty { state.tab = modules.first?.id ?? Self.settingsTab } }
+    }
+    /// Every module there is, for the switches on the settings page.
+    public var switches: [(id: String, title: String)] = []
     public var onStart: () -> Void = {}
-    public var onStop: () -> Void = {}
-    /// Refresh state here; called right before the panel is shown.
-    public var willOpen: () -> Void = {}
-    public var mainTitle = ""
-    public var mainScrolls = true
-    public var content: () -> AnyView = { AnyView(EmptyView()) }
-    public var extraTabs: [PanelTab] = []
-    /// The app's part of the settings page, above login item, updates and quit.
-    public var settings: (() -> AnyView)?
-    public var settingsScrolls = true
-    /// True keeps the panel open although the pointer is elsewhere.
-    public var holdsOpen: () -> Bool = { false }
-    /// Language of the shell's own labels, for apps with a language setting.
-    public var turkish: () -> Bool = { isTurkish }
 
     public private(set) var statusItem: NSStatusItem?
-    public let width: CGFloat
     public let state = PanelState()
 
     private let symbol: String
@@ -60,12 +79,13 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
     private var outsideSince: Date?
     private var menusOpen = 0
 
-    public init(symbol: String, updatePrefix: String, width: CGFloat = 300) {
+    public init(symbol: String = "square.grid.2x2", updatePrefix: String = "mac") {
         self.symbol = symbol
-        self.width = width
         updater = Updater(prefix: updatePrefix)
         super.init()
     }
+
+    private var holdsOpen: Bool { modules.contains { $0.holdsOpen() } }
 
     public func run() -> Never {
         let app = NSApplication.shared
@@ -83,9 +103,6 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
         statusItem = item
         popover.behavior = .applicationDefined
         popover.animates = false
-        DistributedNotificationCenter.default().addObserver(forName: Self.opened, object: nil, queue: .main) { [weak self] note in
-            if note.object as? String != Bundle.main.bundleIdentifier { self?.close() }
-        }
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
             self?.menusOpen += 1
         }
@@ -94,10 +111,15 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
         }
         LoginItem.enableOnFirstRun()
         onStart()
+        modules.forEach { $0.start() }
         updater.start()
     }
 
-    public func applicationWillTerminate(_ notification: Notification) { onStop() }
+    public func applicationWillTerminate(_ notification: Notification) { modules.forEach { $0.stop() } }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        modules.lazy.compactMap(\.shouldTerminate).first?(sender) ?? .terminateNow
+    }
 
     /// Opening the app again (Finder, Spotlight) opens its panel.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -111,16 +133,13 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
 
     public func show() {
         guard let button = statusItem?.button, !popover.isShown else { return }
-        state.tab = Self.mainTab
-        willOpen()
+        modules.forEach { $0.willOpen() }
         let host = NSHostingController(rootView: panel(scrolls: true))
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
-        DistributedNotificationCenter.default().postNotificationName(Self.opened, object: Bundle.main.bundleIdentifier,
-                                                                     deliverImmediately: true)
         watch()
     }
 
@@ -139,7 +158,7 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
         pointerWasInside = false
         outsideSince = nil
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, !holdsOpen(), popover.contentViewController?.view.window?.attachedSheet == nil else { return }
+            guard let self, !holdsOpen, popover.contentViewController?.view.window?.attachedSheet == nil else { return }
             close()
         }
         let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in self?.checkPointer() }
@@ -157,7 +176,7 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
         let window = popover.contentViewController?.view.window
         // Keep it while something is in progress there.
         let busy = NSEvent.pressedMouseButtons != 0 || menusOpen > 0 || NSApp.modalWindow != nil
-            || window?.attachedSheet != nil || window?.firstResponder is NSTextView || holdsOpen()
+            || window?.attachedSheet != nil || window?.firstResponder is NSTextView || holdsOpen
         guard pointerWasInside, !inside, !busy else { return outsideSince = nil }
         if let outsideSince {
             if Date().timeIntervalSince(outsideSince) > 0.4 { close() }
@@ -169,16 +188,22 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
     /// The whole panel; also used to render previews.
     public func panel(_ tab: String? = nil, scrolls: Bool = false) -> AnyView {
         if let tab { state.tab = tab }
-        return AnyView(PanelFrame(shell: self, state: state, scrolls: scrolls).frame(width: width))
+        return AnyView(PanelFrame(shell: self, state: state, scrolls: scrolls))
     }
 
-    fileprivate var tabs: [PanelTab] {
-        [PanelTab(Self.mainTab, mainTitle, scrolls: mainScrolls, content: content)] + extraTabs
+    /// The module that owns a page.
+    fileprivate func module(of tab: String) -> Module? {
+        modules.first { $0.id == tab || $0.extraTabs.contains { $0.id == tab } }
     }
 
     fileprivate func checkForUpdates() {
         close()
         updater.check(interactive: true)
+    }
+
+    fileprivate func setModule(_ id: String, _ on: Bool) {
+        Module.setEnabled(id, on)
+        Relaunch.now() // Modules start and stop with the app.
     }
 }
 
@@ -187,39 +212,52 @@ private struct PanelFrame: View {
     @ObservedObject var state: PanelState
     let scrolls: Bool
 
-    private func L(_ en: String, _ tr: String) -> String { shell.turkish() ? tr : en }
+    private var module: Module? { shell.module(of: state.tab) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(Bundle.main.name).font(.headline)
                 Spacer()
-                Picker("", selection: $state.tab) {
-                    ForEach(shell.tabs, id: \.id) { Text($0.title).tag($0.id) }
+                Picker("", selection: Binding(get: { module?.id ?? PanelApp.settingsTab }, set: { state.tab = $0 })) {
+                    ForEach(shell.modules, id: \.id) { entry in
+                        Image(systemName: entry.symbol).accessibilityLabel(entry.title).help(entry.title).tag(entry.id)
+                    }
                     Image(systemName: "gearshape").accessibilityLabel(L("Settings", "Ayarlar")).tag(PanelApp.settingsTab)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
             }
+            if let module, !module.extraTabs.isEmpty {
+                Picker("", selection: $state.tab) {
+                    Text(module.title).tag(module.id)
+                    ForEach(module.extraTabs, id: \.id) { Text($0.title).tag($0.id) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .frame(maxWidth: .infinity)
+            }
             page
         }
         .padding(12)
+        .frame(width: module?.width ?? 340)
     }
 
     @ViewBuilder private var page: some View {
-        if state.tab == PanelApp.settingsTab {
-            if shell.settingsScrolls {
-                scrolled { settingsPage }
+        if let module {
+            if let tab = module.extraTabs.first(where: { $0.id == state.tab }) {
+                if tab.scrolls {
+                    scrolled { column(tab.content()) }
+                } else {
+                    column(tab.content())
+                }
             } else {
-                settingsPage
+                scrolled { column(module.content()) }
             }
-        } else if let tab = shell.tabs.first(where: { $0.id == state.tab }) {
-            if tab.scrolls {
-                scrolled { column(tab.content()) }
-            } else {
-                column(tab.content())
-            }
+        } else {
+            scrolled { settingsPage }
         }
     }
 
@@ -229,7 +267,23 @@ private struct PanelFrame: View {
 
     private var settingsPage: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let settings = shell.settings { settings() }
+            ForEach(shell.modules, id: \.id) { module in
+                if let settings = module.settings {
+                    Text(module.title).font(.subheadline.weight(.semibold))
+                    settings()
+                }
+            }
+            if !shell.switches.isEmpty {
+                Text(L("Tools", "Araçlar")).font(.subheadline.weight(.semibold))
+                Card {
+                    ForEach(shell.switches, id: \.id) { entry in
+                        Toggle(isOn: Binding(get: { Module.isEnabled(entry.id) }, set: { shell.setModule(entry.id, $0) })) {
+                            Text(entry.title).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+            }
             Card {
                 Toggle(isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.set($0); state.objectWillChange.send() })) {
                     Text(L("Launch at login", "Oturum açılışında başlat")).frame(maxWidth: .infinity, alignment: .leading)
@@ -245,7 +299,6 @@ private struct PanelFrame: View {
             }
         }
     }
-
     /// As tall as the content, but never taller than the screen.
     @ViewBuilder private func scrolled<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if scrolls {

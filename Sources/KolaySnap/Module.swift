@@ -66,7 +66,8 @@ struct Configuration: Codable {
     var modifiers = ["controlOption"]
 }
 
-var configuration = Settings.load(Configuration())
+private let store = Settings("Kolay Snap")
+var configuration = store.load(Configuration())
 var hotKeys: [EventHotKeyRef] = []
 
 func registerHotKeys() {
@@ -166,48 +167,52 @@ func installHandler() {
     }, 1, &spec, nil, nil)
 }
 
-if CommandLine.arguments.contains("--self-test") {
-    let area = CGRect(x: 0, y: 25, width: 2049, height: 1100)
-    precondition(Snap.left.frame(in: area).maxX == Snap.right.frame(in: area).minX)
-    precondition(Snap.right.frame(in: area).maxX == area.maxX)
-    precondition(Snap.full.frame(in: area) == area)
-    print("ok")
-    exit(0)
-}
+public enum SnapTool {
+    public static let title = L("Window", "Pencere")
 
-let model = SnapModel()
-let shell = PanelApp(symbol: "rectangle.lefthalf.filled", updatePrefix: "snap")
-shell.mainTitle = L("Window", "Pencere")
-shell.content = { panelContent(model) }
+    public static func selfTest() {
+        let area = CGRect(x: 0, y: 25, width: 2049, height: 1100)
+        precondition(Snap.left.frame(in: area).maxX == Snap.right.frame(in: area).minX)
+        precondition(Snap.right.frame(in: area).maxX == area.maxX)
+        precondition(Snap.full.frame(in: area) == area)
+        print("window frames: ok")
+    }
 
-if let directory = Preview.directory {
-    model.trusted = true
-    Preview.render(shell.panel(), "snap-panel", to: directory)
-    Preview.render(shell.panel(), "snap-panel-dark", dark: true, to: directory)
-    model.trusted = false
-    model.modifiers = Modifier.all.map(\.id)
-    Preview.render(shell.panel(), "snap-panel-no-permission", to: directory)
-    exit(0)
-}
+    public static func module(_ shell: PanelApp) -> Module {
+        let model = SnapModel()
+        var module = Module("snap", title, symbol: "rectangle.lefthalf.filled") { panelContent(model) }
+        model.snap = { snap in
+            guard Accessibility.isTrusted else { return Accessibility.openSettings() }
+            let target = targetApp()
+            shell.close()
+            apply(snap)
+            // Hand the keyboard back to the app whose window was moved.
+            target?.activate()
+        }
+        model.modifiersChanged = {
+            configuration.modifiers = $0
+            store.save(configuration)
+            registerHotKeys()
+        }
+        module.willOpen = { model.trusted = Accessibility.isTrusted }
+        module.start = {
+            trackPreviousApp()
+            installHandler()
+            registerHotKeys()
+            Accessibility.whenTrusted { model.trusted = true }
+        }
+        return module
+    }
 
-model.snap = { snap in
-    guard Accessibility.isTrusted else { return Accessibility.openSettings() }
-    let target = targetApp()
-    shell.close()
-    apply(snap)
-    // Hand the keyboard back to the app whose window was moved.
-    target?.activate()
+    public static func render(to directory: URL) {
+        let model = SnapModel()
+        let shell = PanelApp()
+        shell.modules = [Module("snap", title, symbol: "rectangle.lefthalf.filled") { panelContent(model) }]
+        model.trusted = true
+        Preview.render(shell.panel(), "snap-panel", to: directory)
+        Preview.render(shell.panel(), "snap-panel-dark", dark: true, to: directory)
+        model.trusted = false
+        model.modifiers = Modifier.all.map(\.id)
+        Preview.render(shell.panel(), "snap-panel-no-permission", to: directory)
+    }
 }
-model.modifiersChanged = {
-    configuration.modifiers = $0
-    Settings.save(configuration)
-    registerHotKeys()
-}
-shell.willOpen = { model.trusted = Accessibility.isTrusted }
-shell.onStart = {
-    trackPreviousApp()
-    installHandler()
-    registerHotKeys()
-    Accessibility.whenTrusted { model.trusted = true }
-}
-shell.run()

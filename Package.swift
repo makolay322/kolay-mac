@@ -6,9 +6,10 @@ let package = Package(
     platforms: [.macOS("14.4")],
     targets: [
         .target(name: "KolayKit"),
-        .executableTarget(name: "KolaySnap", dependencies: ["KolayKit"]),
-        .executableTarget(name: "KolayDisplay", dependencies: ["KolayKit"]),
-        .executableTarget(name: "KolayMouse", dependencies: ["KolayKit"], exclude: ["NOTICE.md"]),
-        .executableTarget(name: "KolayEQ", dependencies: ["KolayKit"]),
+        .target(name: "KolaySnap", dependencies: ["KolayKit"]),
+        .target(name: "KolayDisplay", dependencies: ["KolayKit"]),
+        .target(name: "KolayMouse", dependencies: ["KolayKit"], exclude: ["NOTICE.md"]),
+        .target(name: "KolayEQ", dependencies: ["KolayKit"]),
+        .executableTarget(name: "KolayMac", dependencies: ["KolayKit", "KolayDisplay", "KolayMouse", "KolaySnap", "KolayEQ"]),
     ]
 )

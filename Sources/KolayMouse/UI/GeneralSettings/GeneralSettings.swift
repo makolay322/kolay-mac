@@ -5,7 +5,6 @@ import KolayKit
 import SwiftUI
 
 struct GeneralSettings: View {
-    @Default(.menuBarVisibilityMode) var menuBarVisibilityMode
     @Default(.menuBarBatteryDisplayMode) var menuBarBatteryDisplayMode
     @Default(.showPointerLocation) var showPointerLocation
     @Default(.pointerLocationTriggerModifier) var pointerLocationTriggerModifier
@@ -15,16 +14,6 @@ struct GeneralSettings: View {
         DetailView(schemeSpecific: false) {
             Form {
                 Section {
-                    Picker(selection: $menuBarVisibilityMode.animation()) {
-                        Text(T("Always")).tag(MenuBarVisibilityMode.always)
-                        Text(T("When needed")).tag(MenuBarVisibilityMode.whenAttentionNeeded)
-                        Text(T("Never")).tag(MenuBarVisibilityMode.never)
-                    } label: {
-                        Text(T("Show in menu bar"))
-                    }
-                    .modifier(PickerViewModifier())
-
-                    if menuBarVisibilityMode != .never {
                         Picker(T("Show current battery"), selection: $menuBarBatteryDisplayMode.animation()) {
                             Text(T("Off")).tag(MenuBarBatteryDisplayMode.off)
                             batteryThresholdText(5).tag(MenuBarBatteryDisplayMode.below5)
@@ -33,10 +22,7 @@ struct GeneralSettings: View {
                             batteryThresholdText(20).tag(MenuBarBatteryDisplayMode.below20)
                             Text(T("Always show")).tag(MenuBarBatteryDisplayMode.always)
                         }
-                        .padding(.leading, 20)
                         .modifier(PickerViewModifier())
-                    }
-
                 }
                 .modifier(SectionViewModifier())
 

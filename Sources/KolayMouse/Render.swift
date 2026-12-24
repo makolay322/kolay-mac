@@ -38,9 +38,11 @@ func renderPreviews(to path: String?) -> Int32 {
         )
         let store = MouseStore(connected: [naga, magic])
         let status = AppStatus()
-        let shell = PanelApp(symbol: "computermouse", updatePrefix: "mouse", width: 520)
-        shell.mainTitle = "Fare"
-        shell.content = { AnyView(MousePanel(store: store, status: status)) }
+        let shell = PanelApp()
+        func show(_ store: MouseStore) {
+            shell.modules = [Module("mouse", "Fare", symbol: "computermouse", width: 520) { AnyView(MousePanel(store: store, status: status)) }]
+        }
+        show(store)
 
         func save(_ view: some View, _ name: String, dark: Bool = false) throws {
             try render(view, dark: dark).write(to: folder.appendingPathComponent(name + ".png"))
@@ -73,11 +75,11 @@ func renderPreviews(to path: String?) -> Int32 {
         ) { _ in }, "action-chooser")
 
         status.pause = .init(
-            reason: "İzin bekleniyor: Sistem Ayarları › Erişilebilirlik altında Kolay Mouse'a izin verin.",
+            reason: "İzin bekleniyor: Sistem Ayarları › Erişilebilirlik altında Kolay Mac'e izin verin.",
             actionTitle: "Sistem Ayarları'nı aç"
         )
         let disconnected = MouseStore(connected: [magic])
-        shell.content = { AnyView(MousePanel(store: disconnected, status: status)) }
+        show(disconnected)
         try save(shell.panel(), "panel-no-permission-naga-disconnected")
         return 0
     } catch {

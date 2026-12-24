@@ -1,6 +1,7 @@
 import AppKit
 import CoreAudio
 import Foundation
+import KolayKit
 import os
 
 let log = Logger(subsystem: "io.github.makolay322.kolayeq", category: "audio")
@@ -58,8 +59,6 @@ struct OutputDevice: Equatable {
 final class Engine {
     let processor = Processor()
     private(set) var device: OutputDevice?
-    /// Kolay Display's process, left out of the tap: it replays our sound at another volume.
-    private(set) var display = AudioObjectID(kAudioObjectUnknown)
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
@@ -80,12 +79,6 @@ final class Engine {
         return object
     }
 
-    static var displayProcess: AudioObjectID {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.makolay322.kolaydisplay")
-            .map { processObject($0.processIdentifier) }.first { $0 != kAudioObjectUnknown }
-            ?? AudioObjectID(kAudioObjectUnknown)
-    }
-
     func start(_ target: OutputDevice) throws {
         stop()
         do {
@@ -93,8 +86,7 @@ final class Engine {
             let me = Self.processObject(getpid())
             guard me != kAudioObjectUnknown else { throw EQError(L("Process object not found", "Süreç nesnesi bulunamadı")) }
 
-            display = Self.displayProcess
-            let excluded = [me, display].filter { $0 != kAudioObjectUnknown }.map { NSNumber(value: $0) }
+            let excluded = [NSNumber(value: me)]
             let description = CATapDescription(__excludingProcesses: excluded,
                                                andDeviceUID: target.uid, withStream: 0)
             description.name = "Kolay EQ"
@@ -148,6 +140,14 @@ final class Engine {
                     }
                 }
                 processor.advance(frames: inFrames)
+
+                let volume = SharedAudio.gain.pointee // The software volume, when it is in use here.
+                guard volume < 1 else { return }
+                for b in outs {
+                    guard let d = b.mData else { continue }
+                    let out = d.assumingMemoryBound(to: Float.self)
+                    for i in 0..<(Int(b.mDataByteSize) / MemoryLayout<Float>.size) { out[i] *= volume }
+                }
             }, L("Audio processor", "Ses işleyici"))
             try check(AudioDeviceStart(aggregate, ioProc), L("Start", "Başlatma"))
             device = target

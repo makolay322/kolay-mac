@@ -11,6 +11,8 @@ enum Control: String, CaseIterable {
     var symbol: String { self == .brightness ? "sun.max.fill" : "speaker.wave.2.fill" }
 }
 
+private let store = Settings("Kolay Display")
+
 struct Configuration: Codable {
     /// Keyed by "<vendor>-<product>-<control>".
     var curves: [String: Curve] = [:]
@@ -23,7 +25,7 @@ struct Configuration: Codable {
 }
 
 final class Controller: ObservableObject {
-    @Published var configuration = Settings.load(Configuration())
+    @Published var configuration = store.load(Configuration())
     var monitors: [DDC] = []
     /// DDC maximum per control key; a missing entry means unsupported.
     @Published var maxima: [String: UInt16] = [:]
@@ -51,7 +53,7 @@ final class Controller: ObservableObject {
 
     func save() {
         saveWork?.cancel()
-        let work = DispatchWorkItem { [configuration] in Settings.save(configuration) }
+        let work = DispatchWorkItem { [configuration] in store.save(configuration) }
         saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
@@ -267,19 +269,22 @@ final class Controller: ObservableObject {
     }
 
     func updateSoftwareVolume() {
+        SharedAudio.gain.pointee = 1
         guard configuration.softwareVolume, let device = OutputDevice.current, needsSoftwareVolume(device) else {
             return software.stop()
         }
         let position = softwarePosition(device)
+        // Perceived loudness is closer to the square than to the linear amplitude.
+        let gain = Float(position * position)
+        // While the equaliser has this output, it sets the volume; a second tap would fight it.
+        if SharedAudio.equaliserDevice == device.uid {
+            SharedAudio.gain.pointee = gain
+            return software.stop()
+        }
         // At full volume nothing needs to be processed.
         guard position < 0.999 else { return software.stop() }
-        // Perceived loudness is closer to the square than to the linear amplitude.
-        software.gain = Float(position * position)
-        let identifier = "io.github.makolay322.kolayeq"
-        let equalising = UserDefaults(suiteName: identifier)?.string(forKey: "runningDevice") == device.uid
-        let equaliser = equalising
-            ? NSRunningApplication.runningApplications(withBundleIdentifier: identifier).map(\.processIdentifier) : []
-        if !software.start(device, only: SoftwareVolume.equaliser(pids: equaliser)) {
+        software.gain = gain
+        if !software.start(device, only: AudioObjectID(kAudioObjectUnknown)) {
             NSLog("software volume could not start")
         }
     }
@@ -357,8 +362,8 @@ final class Controller: ObservableObject {
             let current = OutputDevice.current
             if current != output { output = current }
         }
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("io.github.makolay322.kolay.equaliserChanged"), object: nil, queue: .main
+        NotificationCenter.default.addObserver(
+            forName: SharedAudio.equaliserChanged, object: nil, queue: nil
         ) { [unowned self] _ in updateSoftwareVolume() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [unowned self] _ in
@@ -389,128 +394,138 @@ final class Controller: ObservableObject {
     }
 }
 
-// `--status` prints what the app can see and changes nothing.
-if CommandLine.arguments.contains("--status") {
-    let controller = Controller()
-    for monitor in DDC.discover() {
-        print("monitor \(monitor.name) \(monitor.vendor)-\(monitor.product)")
-        for control in Control.allCases {
-            print("  \(control.rawValue):", monitor.read(control.vcp).map { "\($0.current)/\($0.max)" } ?? "unsupported")
-        }
-    }
-    for display in controller.displays() {
-        guard let mode = Modes.current(display) else { continue }
-        print("display \(display): \(mode.resolution.title) @ \(mode.hertz) Hz, \(Modes.all(display).count) modes")
-    }
-    if let device = OutputDevice.current {
-        print("audio: \(device.name), system volume \(device.hasSystemVolume), display output \(device.isDisplay)")
-    }
-    let curve = Curve(gamma: 2.2, minimum: 0.1, maximum: 0.9)
-    precondition(abs(curve.position(level: curve.level(0.37)) - 0.37) < 1e-9)
-    // Every slider stop sends a different value, reaches both ends and survives a round trip.
-    for top in [1, 50, 100, 255] {
-        for gamma in [0.4, 0.6, 1, 1.4930836397058824, 1.6, 2.2, 3, 4] {
-            for (low, high) in [(0.0, 1.0), (0.1, 0.9), (0.95, 1.0)] {
-                let curve = Curve(gamma: gamma, minimum: low, maximum: high)
-                let stops = curve.stops(top: top)
-                precondition(zip(stops, stops.dropFirst()).allSatisfy { $0 < $1 })
-                precondition(stops.first == curve.value(0, top: top) && stops.last == curve.value(1, top: top))
-                for index in stops.indices {
-                    let position = curve.position(stop: index, top: top)
-                    precondition(curve.value(position, top: top) == stops[index] && curve.stop(at: position, top: top) == index)
+public enum DisplayTool {
+    public static let title = L("Display", "Ekran")
+
+    /// `--status`, `--test-hardware` and `--test-tap`; each exits when done.
+    public static func commandLine() {
+        // `--status` prints what the app can see and changes nothing.
+        if CommandLine.arguments.contains("--status") {
+            let controller = Controller()
+            for monitor in DDC.discover() {
+                print("monitor \(monitor.name) \(monitor.vendor)-\(monitor.product)")
+                for control in Control.allCases {
+                    print("  \(control.rawValue):", monitor.read(control.vcp).map { "\($0.current)/\($0.max)" } ?? "unsupported")
                 }
             }
-        }
-    }
-    precondition(Curve().stops(top: 50) == Array(0...50))
-    // Key presses follow the curve: they never stall, and soft curves start with single values.
-    for gamma in [0.4, 1.0, 3.0] {
-        let curve = Curve(gamma: gamma)
-        for direction in [1.0, -1.0] {
-            var position = direction > 0 ? 0.0 : 1.0, seen = [curve.value(position, top: 50)]
-            while seen.last != (direction > 0 ? 50 : 0) && seen.count < 60 {
-                position = curve.step(from: position, by: direction / 16, top: 50)
-                precondition(curve.value(position, top: 50) != seen.last)
-                seen.append(curve.value(position, top: 50))
+            for display in controller.displays() {
+                guard let mode = Modes.current(display) else { continue }
+                print("display \(display): \(mode.resolution.title) @ \(mode.hertz) Hz, \(Modes.all(display).count) modes")
             }
-            precondition(seen.count < 60)
-            if gamma == 3 && direction > 0 { print("soft key steps (of 50):", seen) }
-        }
-    }
-    print("slider stops: ok")
-    exit(0)
-}
-
-// `--test-hardware` changes brightness, volume and refresh rate briefly, reads them back and restores.
-if CommandLine.arguments.contains("--test-hardware") {
-    var failed = false
-    func check(_ name: String, _ ok: Bool) {
-        print(ok ? "ok  " : "FAIL", name)
-        failed = failed || !ok
-    }
-    for monitor in DDC.discover() {
-        for control in Control.allCases {
-            guard let before = monitor.read(control.vcp) else { continue }
-            let other = before.current >= before.max / 2 ? before.current - 5 : before.current + 5
-            monitor.write(control.vcp, other)
-            usleep(500_000)
-            check("\(control.rawValue) \(before.current) -> \(other)", monitor.read(control.vcp)?.current == other)
-            monitor.write(control.vcp, before.current)
-            usleep(500_000)
-            check("\(control.rawValue) restored", monitor.read(control.vcp)?.current == before.current)
-        }
-    }
-    for display in Controller().displays() {
-        guard let start = Modes.current(display) else { continue }
-        let modes = Modes.all(display)
-        func switchTo(_ resolution: Resolution, _ hertz: Int) {
-            guard let mode = modes.first(where: { $0.resolution == resolution && $0.hertz == hertz }) else {
-                return check("available: \(resolution.title) @ \(hertz) Hz", false)
+            if let device = OutputDevice.current {
+                print("audio: \(device.name), system volume \(device.hasSystemVolume), display output \(device.isDisplay)")
             }
-            Modes.set(display, mode)
-            sleep(3)
-            check("\(resolution.title) @ \(hertz) Hz", Modes.current(display) == Choice(resolution: resolution, hertz: hertz))
+            let curve = Curve(gamma: 2.2, minimum: 0.1, maximum: 0.9)
+            precondition(abs(curve.position(level: curve.level(0.37)) - 0.37) < 1e-9)
+            // Every slider stop sends a different value, reaches both ends and survives a round trip.
+            for top in [1, 50, 100, 255] {
+                for gamma in [0.4, 0.6, 1, 1.4930836397058824, 1.6, 2.2, 3, 4] {
+                    for (low, high) in [(0.0, 1.0), (0.1, 0.9), (0.95, 1.0)] {
+                        let curve = Curve(gamma: gamma, minimum: low, maximum: high)
+                        let stops = curve.stops(top: top)
+                        precondition(zip(stops, stops.dropFirst()).allSatisfy { $0 < $1 })
+                        precondition(stops.first == curve.value(0, top: top) && stops.last == curve.value(1, top: top))
+                        for index in stops.indices {
+                            let position = curve.position(stop: index, top: top)
+                            precondition(curve.value(position, top: top) == stops[index] && curve.stop(at: position, top: top) == index)
+                        }
+                    }
+                }
+            }
+            precondition(Curve().stops(top: 50) == Array(0...50))
+            // Key presses follow the curve: they never stall, and soft curves start with single values.
+            for gamma in [0.4, 1.0, 3.0] {
+                let curve = Curve(gamma: gamma)
+                for direction in [1.0, -1.0] {
+                    var position = direction > 0 ? 0.0 : 1.0, seen = [curve.value(position, top: 50)]
+                    while seen.last != (direction > 0 ? 50 : 0) && seen.count < 60 {
+                        position = curve.step(from: position, by: direction / 16, top: 50)
+                        precondition(curve.value(position, top: 50) != seen.last)
+                        seen.append(curve.value(position, top: 50))
+                    }
+                    precondition(seen.count < 60)
+                    if gamma == 3 && direction > 0 { print("soft key steps (of 50):", seen) }
+                }
+            }
+            print("slider stops: ok")
+            exit(0)
         }
-        switchTo(Resolution(width: 1920, height: 1080, hiDPI: false), 120)
-        switchTo(Resolution(width: 1920, height: 1080, hiDPI: false), 240)
-        switchTo(Resolution(width: 1280, height: 720, hiDPI: true), start.hertz)
-        switchTo(start.resolution, start.hertz)
+
+        // `--test-hardware` changes brightness, volume and refresh rate briefly, reads them back and restores.
+        if CommandLine.arguments.contains("--test-hardware") {
+            var failed = false
+            func check(_ name: String, _ ok: Bool) {
+                print(ok ? "ok  " : "FAIL", name)
+                failed = failed || !ok
+            }
+            for monitor in DDC.discover() {
+                for control in Control.allCases {
+                    guard let before = monitor.read(control.vcp) else { continue }
+                    let other = before.current >= before.max / 2 ? before.current - 5 : before.current + 5
+                    monitor.write(control.vcp, other)
+                    usleep(500_000)
+                    check("\(control.rawValue) \(before.current) -> \(other)", monitor.read(control.vcp)?.current == other)
+                    monitor.write(control.vcp, before.current)
+                    usleep(500_000)
+                    check("\(control.rawValue) restored", monitor.read(control.vcp)?.current == before.current)
+                }
+            }
+            for display in Controller().displays() {
+                guard let start = Modes.current(display) else { continue }
+                let modes = Modes.all(display)
+                func switchTo(_ resolution: Resolution, _ hertz: Int) {
+                    guard let mode = modes.first(where: { $0.resolution == resolution && $0.hertz == hertz }) else {
+                        return check("available: \(resolution.title) @ \(hertz) Hz", false)
+                    }
+                    Modes.set(display, mode)
+                    sleep(3)
+                    check("\(resolution.title) @ \(hertz) Hz", Modes.current(display) == Choice(resolution: resolution, hertz: hertz))
+                }
+                switchTo(Resolution(width: 1920, height: 1080, hiDPI: false), 120)
+                switchTo(Resolution(width: 1920, height: 1080, hiDPI: false), 240)
+                switchTo(Resolution(width: 1280, height: 720, hiDPI: true), start.hertz)
+                switchTo(start.resolution, start.hertz)
+            }
+            exit(failed ? 1 : 0)
+        }
+
+        // `--test-tap` runs the software volume on the current output for three seconds (needs audio capture permission).
+        if CommandLine.arguments.contains("--test-tap") {
+            let software = SoftwareVolume()
+            guard let device = OutputDevice.current else { exit(1) }
+            software.gain = 0.25
+            let started = software.start(device, only: AudioObjectID(kAudioObjectUnknown))
+            Thread.sleep(forTimeInterval: 3)
+            let report = "started \(started) on \(device.name), callbacks \(software.callbacks.pointee), peak \(software.peak.pointee)\n"
+            software.stop()
+            print(report, terminator: "")
+            try? report.write(to: store.directory.appendingPathComponent("tap-test.txt"), atomically: true, encoding: .utf8)
+            exit(started ? 0 : 1)
+        }
     }
-    exit(failed ? 1 : 0)
-}
 
-// `--test-tap` runs the software volume on the current output for three seconds (needs audio capture permission).
-if CommandLine.arguments.contains("--test-tap") {
-    let software = SoftwareVolume()
-    guard let device = OutputDevice.current else { exit(1) }
-    software.gain = 0.25
-    let started = software.start(device, only: AudioObjectID(kAudioObjectUnknown))
-    Thread.sleep(forTimeInterval: 3)
-    let report = "started \(started) on \(device.name), callbacks \(software.callbacks.pointee), peak \(software.peak.pointee)\n"
-    software.stop()
-    print(report, terminator: "")
-    try? report.write(to: Settings.directory.appendingPathComponent("tap-test.txt"), atomically: true, encoding: .utf8)
-    exit(started ? 0 : 1)
-}
+    public static func module(_ shell: PanelApp) -> Module {
+        let controller = Controller()
+        var module = Module("display", title, symbol: "display", width: 340) { panelContent(controller) }
+        module.settings = { settingsContent(controller) }
+        module.start = { controller.start() }
+        module.stop = { controller.software.stop() }
+        module.willOpen = {
+            controller.reloadScreens()
+            if let screen = controller.screen, !screen.builtIn,
+               screen.monitor.map({ controller.maxima["\($0)-brightness"] == nil }) ?? true {
+                controller.refreshIfIdle()
+            }
+        }
+        return module
+    }
 
-let controller = Controller()
-let shell = PanelApp(symbol: "display", updatePrefix: "display", width: 340)
-shell.mainTitle = L("Display", "Ekran")
-shell.content = { panelContent(controller) }
-shell.settings = { settingsContent(controller) }
-
-if let directory = Preview.directory {
-    renderPreviews(controller, shell, to: directory)
-    exit(0)
-}
-
-shell.onStart = { controller.start() }
-shell.onStop = { controller.software.stop() }
-shell.willOpen = {
-    controller.reloadScreens()
-    if let screen = controller.screen, !screen.builtIn,
-       screen.monitor.map({ controller.maxima["\($0)-brightness"] == nil }) ?? true {
-        controller.refreshIfIdle()
+    public static func render(to directory: URL) {
+        let controller = Controller()
+        let shell = PanelApp()
+        var module = Module("display", title, symbol: "display", width: 340) { panelContent(controller) }
+        module.settings = { settingsContent(controller) }
+        shell.modules = [module]
+        renderPreviews(controller, shell, to: directory)
     }
 }
-shell.run()

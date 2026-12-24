@@ -106,12 +106,7 @@ public final class Updater {
         try verify(app)
         _ = try files.replaceItemAt(target, withItemAt: app)
 
-        let relaunch = Process()
-        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
-        relaunch.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$2\"",
-                              "relaunch", "\(getpid())", target.path]
-        try relaunch.run()
-        await MainActor.run { NSApp.terminate(nil) }
+        await MainActor.run { Relaunch.now() }
     }
 
     private func verify(_ app: URL) throws {
@@ -130,5 +125,17 @@ public final class Updater {
         guard Self.isNewer(version, than: Bundle.main.version) else {
             throw Failure(L("The download is not newer", "İndirilen sürüm daha yeni değil"))
         }
+    }
+}
+
+public enum Relaunch {
+    /// Quits and opens the app again once this process has gone.
+    public static func now() {
+        let relaunch = Process()
+        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+        relaunch.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$2\"",
+                              "relaunch", "\(getpid())", Bundle.main.bundlePath]
+        try? relaunch.run()
+        NSApp.terminate(nil)
     }
 }

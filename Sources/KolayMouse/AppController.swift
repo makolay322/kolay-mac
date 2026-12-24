@@ -42,37 +42,35 @@ final class AppController: NSObject {
     private weak var shell: PanelApp?
     let status = AppStatus()
 
-    func attach(to app: PanelApp) {
+    func module(_ app: PanelApp) -> Module {
         shell = app
-        app.onStart = { [unowned self] in start() }
-        app.willOpen = { [unowned self] in
-            updateStatus()
-            MouseStore.shared.readDevices()
-        }
-        app.mainTitle = L("Mouse", "Fare")
-        app.content = { [unowned self, unowned app] in
+        var module = Module("mouse", MouseTool.title, symbol: "computermouse", width: 520) { [unowned self, unowned app] in
             AnyView(MousePanel(store: .shared, status: status) { page, mouse in
                 AdvancedSettings.select(page, for: mouse)
                 app.state.tab = "advanced"
             })
         }
-        app.extraTabs = [PanelTab("advanced", L("Advanced", "Gelişmiş"), scrolls: false) {
+        module.extraTabs = [PanelTab("advanced", L("Advanced", "Gelişmiş"), scrolls: false) {
             AnyView(AdvancedPage().onAppear {
                 // Start with the mouse shown on the main page; the chosen page stays.
                 AdvancedSettings.use(MouseStore.shared.selected)
             })
         }]
+        module.start = { [unowned self] in start() }
+        module.willOpen = { [unowned self] in
+            updateStatus()
+            MouseStore.shared.readDevices()
+        }
         // A recording waits for input that may come from outside the panel.
-        app.holdsOpen = { SettingsState.shared.buttonMappingRecordingSession != nil }
+        module.holdsOpen = { SettingsState.shared.buttonMappingRecordingSession != nil }
+        module.shouldTerminate = { [unowned self] in applicationShouldTerminate($0) }
         status.setEnabled = { [unowned self] in setEnabled($0) }
+        return module
     }
 
     // MARK: Start
 
     private func start() {
-        // The shell handles launch; from here on this object also handles quitting
-        // (asynchronous cleanup) and reopening (profile window).
-        NSApp.delegate = self
         NSApp.mainMenu = Self.makeMainMenu()
 
         ConfigurationState.shared.load()
@@ -90,8 +88,6 @@ final class AppController: NSObject {
 
         Accessibility.whenTrusted {} // Prompts once; the timer below does the waiting.
         waitForPermission()
-
-        if CommandLine.arguments.contains("--show") { showPanel() }
     }
 
     private func observeWorkspace() {
@@ -171,8 +167,8 @@ final class AppController: NSObject {
                      "Kolay Mouse fareye erişemedi. Yeniden başlatmak genelde çözer.")
         }
         if !admission.permitted {
-            return L("Waiting for permission: allow Kolay Mouse under Accessibility in System Settings.",
-                     "İzin bekleniyor: Sistem Ayarları › Erişilebilirlik altında Kolay Mouse'a izin verin.")
+            return L("Waiting for permission: allow Kolay Mac under Accessibility in System Settings.",
+                     "İzin bekleniyor: Sistem Ayarları › Erişilebilirlik altında Kolay Mac'e izin verin.")
         }
         return nil
     }
@@ -253,13 +249,7 @@ final class AppController: NSObject {
 
     private var statusItem: NSStatusItem? { shell?.statusItem }
 
-    private func showPanel() {
-        statusItem?.isVisible = true // The panel hangs from the icon.
-        DispatchQueue.main.async { [weak self] in self?.shell?.show() }
-    }
-
     private func observeStatusItem() {
-        Defaults.observe(.menuBarVisibilityMode) { [weak self] _ in self?.updateStatusItem() }
         Defaults.observe(.menuBarBatteryDisplayMode) { [weak self] _ in self?.updateStatusItem() }
         Publishers.Merge3(
             BatteryDeviceMonitor.shared.$devices.map { _ in },
@@ -277,12 +267,6 @@ final class AppController: NSObject {
         let level = device.flatMap { BatteryDeviceMonitor.shared.currentDeviceBatteryLevel(for: $0) }
         let title = Self.batteryTitle(level: level, mode: Defaults[.menuBarBatteryDisplayMode])
 
-        let visible = switch Defaults[.menuBarVisibilityMode] {
-        case .always: true
-        case .whenAttentionNeeded: title != nil
-        case .never: false
-        }
-        if statusItem.isVisible != visible { statusItem.isVisible = visible }
         statusItem.length = title == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
         statusItem.button?.title = title.map { " \($0)" } ?? ""
         statusItem.button?.imagePosition = title == nil ? .imageOnly : .imageLeft
@@ -294,15 +278,9 @@ final class AppController: NSObject {
     }
 }
 
-// MARK: - Quitting and reopening
+// MARK: - Quitting
 
-extension AppController: NSApplicationDelegate {
-    /// Opening the app again shows the panel; the icon may be hidden by preference.
-    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        showPanel()
-        return false
-    }
-
+extension AppController {
     /// Restoring Logitech hardware is asynchronous, so quitting waits for it, bounded in time.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if cleanedUp { return .terminateNow }

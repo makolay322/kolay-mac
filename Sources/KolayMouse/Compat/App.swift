@@ -3,7 +3,7 @@ import Foundation
 /// Fixed identity, so that command-line runs without a bundle behave the same.
 enum LinearMouse {
     static let appBundleIdentifier = "io.github.makolay322.kolaymouse"
-    static let appName = "Kolay Mouse"
+    static let appName = "Kolay Mac"
     static var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }

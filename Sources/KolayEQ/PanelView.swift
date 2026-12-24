@@ -164,7 +164,7 @@ private struct EQSettings: View {
 // MARK: previews
 
 /// Draws the panel with made-up devices and profiles; no audio device or setting is touched.
-func renderPreviews(_ shell: PanelApp, to directory: URL) {
+func renderPreviews(_ model: Model, _ shell: PanelApp, to directory: URL) {
     // Settings live only in this process.
     func defaults(_ values: [String: Any]) {
         UserDefaults.standard.setVolatileDomain(values.merging(["AppleLanguages": ["tr"], "language": "tr"]) { a, _ in a },

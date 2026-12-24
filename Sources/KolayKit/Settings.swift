@@ -1,17 +1,21 @@
 import Foundation
 
-/// JSON settings stored in ~/Library/Application Support/<app name>/settings.json.
-public enum Settings {
-    public static var directory: URL {
+/// JSON settings stored in ~/Library/Application Support/<folder>/settings.json.
+/// The folders keep the names of the separate apps the modules came from.
+public struct Settings {
+    private let folder: String
+    public init(_ folder: String) { self.folder = folder }
+
+    public var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let url = base.appendingPathComponent(Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Kolay")
+        let url = base.appendingPathComponent(folder)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
 
-    public static var file: URL { directory.appendingPathComponent("settings.json") }
+    public var file: URL { directory.appendingPathComponent("settings.json") }
 
-    public static func load<T: Decodable>(_ fallback: T) -> T {
+    public func load<T: Decodable>(_ fallback: T) -> T {
         guard let data = try? Data(contentsOf: file) else { return fallback }
         do {
             return try JSONDecoder().decode(T.self, from: data)
@@ -22,7 +26,7 @@ public enum Settings {
         }
     }
 
-    public static func save<T: Encodable>(_ value: T) {
+    public func save<T: Encodable>(_ value: T) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
