@@ -17,4 +17,11 @@ for key in $keys; do
     ditto -c -k --keepParent "build/$name.app" "$zip"
     gh release create "$key-v$version" "$zip" --target "$(git rev-parse HEAD)" \
         --title "$name $version" --notes "$name $version"
+    # Fixed-name copy for the README download buttons (updaters only read <key>-v tags).
+    stable="build/$(app_field "$key" 2).zip"
+    cp "$zip" "$stable"
+    gh release view "$key-latest" >/dev/null 2>&1 ||
+        gh release create "$key-latest" --latest=false --title "$name (latest)" --notes "Always the newest $name."
+    gh release upload "$key-latest" "$stable" --clobber
+    gh release edit "$key-latest" --notes "$name $version"
 done

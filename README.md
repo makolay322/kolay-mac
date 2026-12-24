@@ -1,3 +1,10 @@
+<p align="center">
+  <a href="https://github.com/makolay322/kolay-mac/releases/download/display-latest/KolayDisplay.zip"><img src="https://img.shields.io/badge/%E2%AC%87_Display-0969da?style=for-the-badge" alt="⬇ Display"></a>
+  <a href="https://github.com/makolay322/kolay-mac/releases/download/mouse-latest/KolayMouse.zip"><img src="https://img.shields.io/badge/%E2%AC%87_Mouse-0969da?style=for-the-badge" alt="⬇ Mouse"></a>
+  <a href="https://github.com/makolay322/kolay-mac/releases/download/snap-latest/KolaySnap.zip"><img src="https://img.shields.io/badge/%E2%AC%87_Snap-0969da?style=for-the-badge" alt="⬇ Snap"></a>
+  <a href="https://github.com/makolay322/kolay-mac/releases/download/eq-latest/KolayEQ.zip"><img src="https://img.shields.io/badge/%E2%AC%87_EQ-0969da?style=for-the-badge" alt="⬇ EQ"></a>
+</p>
+
 # Kolay Mac
 
 Small menu bar apps for macOS, no dependencies, no telemetry. (*Kolay* is Turkish for "easy".) UI in English and Turkish.
