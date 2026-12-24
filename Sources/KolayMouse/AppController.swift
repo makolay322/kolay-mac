@@ -35,6 +35,9 @@ final class AppController: NSObject {
     private var admission = AppLifecycleAdmission()
     private var ready = false
     private var permissionTimer: Timer?
+    private var authorization = AccessibilityPermission.AuthorizationProgress(
+        accessibilityInitiallyTrusted: AccessibilityPermission.enabled
+    )
     private var eventTapFailed = false
     private var terminationRequest: BoundedCleanupRequest?
     private var cleanedUp = false
@@ -142,7 +145,12 @@ final class AppController: NSObject {
     private func checkPermission() {
         AccessibilityPermission.check { [weak self] snapshot in
             // A failed tap despite the permission needs a restart; do not retry forever.
-            guard let self, !eventTapFailed, snapshot.enabled, !admission.permitted else { return }
+            guard let self else { return }
+            // macOS may only let a fresh process use a permission that was just granted.
+            if authorization.shouldRestart(after: snapshot, isDragging: false), !snapshot.enabled {
+                return Relaunch.now()
+            }
+            guard !eventTapFailed, snapshot.enabled, !admission.permitted else { return }
             permissionTimer?.invalidate()
             permissionTimer = nil
             admission.permitted = true
