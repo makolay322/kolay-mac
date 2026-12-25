@@ -509,7 +509,10 @@ public enum DisplayTool {
         var module = Module("display", title, symbol: "display") { panelContent(controller) }
         module.settings = { settingsContent(controller) }
         module.start = { controller.start() }
-        module.stop = { controller.software.stop() }
+        module.stop = {
+            controller.software.stop()
+            store.save(controller.configuration) // A delayed save may still be waiting.
+        }
         module.willOpen = {
             controller.reloadScreens()
             if let screen = controller.screen, !screen.builtIn,
