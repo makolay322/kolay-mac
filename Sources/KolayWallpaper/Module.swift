@@ -2,8 +2,8 @@ import KolayKit
 import SwiftUI
 
 struct Configuration: Codable {
-    /// nil: the wallpaper is left alone.
-    var theme: String? = "kutup"
+    /// nil, the default: the wallpaper is left alone.
+    var theme: String?
     var pauseOnBattery = true
 
     init() {}
