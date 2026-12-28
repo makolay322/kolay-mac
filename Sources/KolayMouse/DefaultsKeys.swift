@@ -31,12 +31,6 @@ enum MenuBarBatteryDisplayMode: String, Codable {
     }
 }
 
-enum MenuBarVisibilityMode: String, Codable {
-    case always
-    case whenAttentionNeeded
-    case never
-}
-
 enum PointerLocationTriggerModifier: String, CaseIterable, Codable, Identifiable {
     case control
     case option
@@ -75,23 +69,13 @@ enum PointerLocationTriggerModifier: String, CaseIterable, Codable, Identifiable
 }
 
 extension Defaults.Keys {
-    static let showInMenuBar = Key<Bool>("showInMenuBar", default: true)
-    static let menuBarVisibilityMode = Key<MenuBarVisibilityMode>("menuBarVisibilityMode", default: .always)
-    static let menuBarVisibilityModeMigrationCompleted = Key<Bool>(
-        "menuBarVisibilityModeMigrationCompleted",
-        default: false
-    )
     static let menuBarBatteryDisplayMode = Key<MenuBarBatteryDisplayMode>("menuBarBatteryDisplayMode", default: .off)
-
-    static let showInDock = Key<Bool>("showInDock", default: true)
 
     static let showPointerLocation = Key<Bool>("showPointerLocation", default: false)
     static let pointerLocationTriggerModifier = Key<PointerLocationTriggerModifier>(
         "pointerLocationTriggerModifier",
         default: .control
     )
-
-    static let betaChannelOn = Key("betaChannelOn", default: false)
 
     static let bypassEventsFromOtherApplications = Key("bypassEventsFromOtherApplications", default: false)
 

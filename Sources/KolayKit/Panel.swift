@@ -79,8 +79,8 @@ public final class PanelApp: NSObject, NSApplicationDelegate {
     private var outsideSince: Date?
     private var menusOpen = 0
 
-    public init(updatePrefix: String = "mac") {
-        updater = Updater(prefix: updatePrefix)
+    public override init() {
+        updater = Updater(prefix: "mac")
         super.init()
     }
 
@@ -350,18 +350,16 @@ public struct StepSlider: View {
     private let icon: String
     private let range: ClosedRange<Int>
     private let format: (Int) -> String
-    private let onChange: (Int) -> Void
     @Binding private var value: Int
 
     public init(_ title: String, icon: String, value: Binding<Int>, in range: ClosedRange<Int>,
-                format: ((Int) -> String)? = nil, onChange: @escaping (Int) -> Void = { _ in }) {
+                format: ((Int) -> String)? = nil) {
         self.title = title
         self.icon = icon
         _value = value
         self.range = range
         let span = max(range.upperBound - range.lowerBound, 1)
         self.format = format ?? { "%\(Int((Double($0 - range.lowerBound) * 100 / Double(span)).rounded()))" }
-        self.onChange = onChange
     }
 
     public var body: some View {
@@ -375,9 +373,7 @@ public struct StepSlider: View {
                 get: { Double(value) },
                 set: {
                     let step = min(max(Int($0.rounded()), range.lowerBound), range.upperBound)
-                    let changed = step != value
                     value = step // also when unchanged, so the thumb returns to the step
-                    if changed { onChange(step) }
                 }), in: Double(range.lowerBound)...Double(max(range.upperBound, range.lowerBound + 1)))
         }
     }

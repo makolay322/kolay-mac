@@ -5,13 +5,8 @@ struct OutputFormat: Hashable {
     var bits: Int
     var rate: Double
 
-    private static func property(_ selector: AudioObjectPropertySelector,
-                                 _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
-
     private static func stream(of device: AudioObjectID) -> AudioStreamID? {
-        var a = property(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), size: UInt32 = 0
+        var a = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(device, &a, 0, nil, &size) == noErr else { return nil }
         var ids = [AudioStreamID](repeating: 0, count: Int(size) / MemoryLayout<AudioStreamID>.size)
         guard AudioObjectGetPropertyData(device, &a, 0, nil, &size, &ids) == noErr else { return nil }
@@ -19,13 +14,13 @@ struct OutputFormat: Hashable {
     }
 
     private static func physical(_ stream: AudioStreamID) -> AudioStreamBasicDescription? {
-        var a = property(kAudioStreamPropertyPhysicalFormat), value = AudioStreamBasicDescription()
+        var a = address(kAudioStreamPropertyPhysicalFormat), value = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         return AudioObjectGetPropertyData(stream, &a, 0, nil, &size, &value) == noErr ? value : nil
     }
 
     private static func available(_ stream: AudioStreamID) -> [AudioStreamBasicDescription] {
-        var a = property(kAudioStreamPropertyAvailablePhysicalFormats), size: UInt32 = 0
+        var a = address(kAudioStreamPropertyAvailablePhysicalFormats), size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(stream, &a, 0, nil, &size) == noErr else { return [] }
         var ranged = [AudioStreamRangedDescription](repeating: AudioStreamRangedDescription(),
                                                     count: Int(size) / MemoryLayout<AudioStreamRangedDescription>.size)
@@ -58,7 +53,7 @@ struct OutputFormat: Hashable {
         // Prefer the ordinary shared format over an exclusive (non mixable) one.
         guard var format = matches.first(where: { $0.mFormatFlags & kAudioFormatFlagIsNonMixable == 0 }) ?? matches.first
         else { return kAudioDeviceUnsupportedFormatError }
-        var a = Self.property(kAudioStreamPropertyPhysicalFormat)
+        var a = address(kAudioStreamPropertyPhysicalFormat)
         return AudioObjectSetPropertyData(stream, &a, 0, nil, UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &format)
     }
 }

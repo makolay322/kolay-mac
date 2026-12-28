@@ -154,12 +154,6 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         var hasCompleteName = true
     }
 
-    struct ReceiverSlotMetadata {
-        let slot: UInt8
-        let name: String?
-        let batteryLevel: Int?
-    }
-
     struct ReceiverConnectionSnapshot: Equatable {
         let isConnected: Bool
         let kind: UInt8?
@@ -367,10 +361,6 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
             : .connected(count)
     }
 
-    static func supportsClassicReceiverMonitoring(vendorID: Int?, productID: Int?, transport: String?) -> Bool {
-        receiverProtocolFamily(vendorID: vendorID, productID: productID, transport: transport) == .classic
-    }
-
     static func supportsReprogrammableControlsMonitoring(
         vendorID: Int?,
         productID: Int?,
@@ -496,10 +486,6 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         )
 
         return discovery
-    }
-
-    func receiverPointingDeviceIdentities(for device: VendorSpecificDeviceContext) -> [ReceiverLogicalDeviceIdentity] {
-        receiverPointingDeviceDiscovery(for: device).identities
     }
 
     func receiverSlot(
@@ -639,54 +625,6 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         return receiverChannel.discoverPointingDeviceDiscovery(
             baseName: device.product ?? device.name,
             until: shouldContinue
-        )
-    }
-
-    func receiverSlotIdentity(
-        for device: VendorSpecificDeviceContext,
-        slot: UInt8,
-        connectionSnapshot: ReceiverConnectionSnapshot?,
-        using receiverChannel: LogitechReceiverChannel,
-        until shouldContinue: @escaping () -> Bool = { true }
-    ) -> ReceiverLogicalDeviceIdentity? {
-        guard let locationID = receiverChannel.locationID else {
-            return nil
-        }
-
-        let slotInfo: ReceiverSlotInfo?
-        if Self.receiverProtocolFamily(
-            vendorID: device.vendorID,
-            productID: device.productID,
-            transport: device.transport
-        ) == .bolt {
-            slotInfo = receiverChannel.discoverBoltSlotInfo(
-                slot,
-                connectionSnapshot: connectionSnapshot,
-                until: shouldContinue
-            )
-        } else {
-            slotInfo = receiverChannel.discoverSlotInfo(
-                slot,
-                connectionSnapshot: connectionSnapshot,
-                until: shouldContinue
-            )
-        }
-
-        guard let slotInfo, let kind = resolveReceiverPointingIdentityKind(
-            snapshotRaw: connectionSnapshot?.kind,
-            pairingRaw: slotInfo.kind
-        ), kind.isPointingDevice else {
-            return nil
-        }
-
-        return ReceiverLogicalDeviceIdentity(
-            receiverLocationID: locationID,
-            slot: slot,
-            kind: kind,
-            name: slotInfo.name ?? device.product ?? device.name,
-            serialNumber: slotInfo.serialNumber,
-            productID: slotInfo.productID,
-            batteryLevel: slotInfo.batteryLevel
         )
     }
 
@@ -1075,26 +1013,6 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         }
 
         return nil
-    }
-
-    fileprivate func discoverRoutedSlots(using receiver: LogitechReceiverChannel) -> [ReceiverSlotMetadata] {
-        var results = [ReceiverSlotMetadata]()
-
-        for slot in UInt8(1) ... UInt8(6) {
-            guard let transport = HIDPPTransport(device: receiver, deviceIndex: slot) else {
-                continue
-            }
-
-            let name = readFriendlyName(using: transport) ?? readName(using: transport)
-            let batteryLevel = readReceiverBatteryLevel(using: transport)
-            guard name != nil || batteryLevel != nil else {
-                continue
-            }
-
-            results.append(.init(slot: slot, name: name, batteryLevel: batteryLevel))
-        }
-
-        return results
     }
 
     private func preferredReceiverDeviceKinds(for device: VendorSpecificDeviceContext) -> Set<UInt8> {

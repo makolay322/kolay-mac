@@ -284,7 +284,7 @@ final class Controller: ObservableObject {
         // At full volume nothing needs to be processed.
         guard position < 0.999 else { return software.stop() }
         software.gain = gain
-        if !software.start(device, only: AudioObjectID(kAudioObjectUnknown)) {
+        if !software.start(device) {
             NSLog("software volume could not start")
         }
     }
@@ -494,7 +494,7 @@ public enum DisplayTool {
             let software = SoftwareVolume()
             guard let device = OutputDevice.current else { exit(1) }
             software.gain = 0.25
-            let started = software.start(device, only: AudioObjectID(kAudioObjectUnknown))
+            let started = software.start(device)
             Thread.sleep(forTimeInterval: 3)
             let report = "started \(started) on \(device.name), callbacks \(software.callbacks.pointee), peak \(software.peak.pointee)\n"
             software.stop()

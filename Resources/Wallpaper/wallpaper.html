@@ -766,6 +766,7 @@ var L=["sistem", "sakura", "safak", "limon", "kraft", "zeytin", "bambu", "gelinc
 function dur(x){DUR=x;document.getAnimations().forEach(function(a){x?a.pause():a.play()})}
 function goster(t){i=Math.max(0,L.indexOf(t));document.documentElement.dataset.tema=L[i];document.title=L[i];susle(L[i]);if(DUR)requestAnimationFrame(function(){dur(true)})}
 goster(new URLSearchParams(location.search).get('t')||'sakura');
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',function(){if(L[i]==='sistem')goster('sistem')});
 addEventListener('keydown',function(e){var y={ArrowRight:1,ArrowLeft:-1,' ':1}[e.key];if(y)goster(L[(i+y+L.length)%L.length])});
 addEventListener('click',function(){goster(L[(i+1)%L.length])});
 </script>

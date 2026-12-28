@@ -1,4 +1,4 @@
-// Draws the Kolay family icons: flat pastel tile, bold geometric glyph, plum accent.
+// Draws the Kolay Mac icon: flat pastel tile, bold geometric glyph, plum accent.
 // Usage: swift scripts/make-icons.swift <output directory>
 import AppKit
 
@@ -14,34 +14,6 @@ func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, _
     fill.setFill()
     NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: r, yRadius: r).fill()
 }
-
-let icons: [(name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void)] = [
-    ("display", 0xF2C879, 0x6B3E0C, { ink, tile in
-        box(96, 112, 320, 224, 36, ink)
-        box(130, 146, 252, 156, 14, tile)
-        box(232, 336, 48, 40, 0, ink)
-        box(168, 372, 176, 36, 18, ink)
-        plum.setFill()
-        let sun = NSBezierPath(ovalIn: NSRect(x: 206, y: 174, width: 100, height: 100))
-        sun.fill()
-    }),
-    ("mouse", 0xA8D8A0, 0x1F5A2A, { ink, tile in
-        box(144, 80, 224, 352, 112, ink)
-        box(178, 114, 156, 284, 78, tile)
-        box(232, 144, 48, 104, 24, plum)
-    }),
-    ("snap", 0xA9C4F5, 0x1C3D7A, { ink, tile in
-        box(80, 112, 164, 288, 34, ink)
-        box(268, 112, 164, 288, 34, plum)
-        box(114, 146, 96, 220, 12, tile)
-    }),
-    ("eq", 0xF3B0A0, 0x7A2A1C, { ink, _ in
-        for x: CGFloat in [132, 236, 340] { box(x, 96, 40, 320, 20, ink) }
-        box(104, 160, 96, 56, 28, ink)
-        box(208, 292, 96, 56, 28, plum)
-        box(312, 208, 96, 56, 28, ink)
-    }),
-]
 
 // The app itself: an arch and a bowl hooked into each other, each with its dot.
 let app: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor) -> Void) = ("mac", 0xF6E3D3, 0x3F1D40, { ink, _ in
@@ -79,7 +51,7 @@ func render(_ icon: (name: String, tile: Int, ink: Int, draw: (NSColor, NSColor)
     return bitmap.representation(using: .png, properties: [:])!
 }
 
-for icon in icons + [app] {
+for icon in [app] {
     let set = output.appendingPathComponent("\(icon.name).iconset")
     try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
     for size in [16, 32, 128, 256, 512] {

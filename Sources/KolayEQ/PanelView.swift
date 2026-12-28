@@ -33,7 +33,7 @@ private struct EQPanel: View {
                 Label(L("Output to adjust", "Ayarlanacak çıkış"), systemImage: "hifispeaker")
                 DevicePicker(model: model)
             }
-            if let device = model.devices.first(where: { $0.uid == model.deviceUID }), let format = device.format {
+            if let device = model.devices.first(where: { $0.uid == model.deviceUID }), let format = device.format, !device.formats.isEmpty {
                 FormatPicker(model: model, current: format, formats: device.formats)
             }
             VStack(alignment: .leading, spacing: 4) {

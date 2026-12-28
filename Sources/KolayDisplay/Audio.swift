@@ -49,9 +49,7 @@ struct OutputDevice: Equatable {
     }
 
     static func onChange(_ handler: @escaping () -> Void) {
-        // The process list: the equaliser starting or quitting changes what has to be tapped.
-        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices,
-                         kAudioHardwarePropertyProcessObjectList] {
+        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices] {
             var a = address(selector)
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in handler() }
         }
@@ -70,7 +68,6 @@ final class SoftwareVolume {
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var proc: AudioDeviceIOProcID?
-    private var source = AudioObjectID(kAudioObjectUnknown)
 
     init() {
         target.initialize(to: 1)
@@ -91,20 +88,12 @@ final class SoftwareVolume {
         return object
     }
 
-    /// The process to tap: Kolay EQ when it equalises this output (it already mutes and replays every
-    /// other app, so tapping them as well would double the sound), otherwise everything.
-    static func equaliser(pids: [pid_t]) -> AudioObjectID {
-        pids.map(processObject).first { $0 != kAudioObjectUnknown } ?? AudioObjectID(kAudioObjectUnknown)
-    }
-
-    func start(_ output: OutputDevice, only equaliser: AudioObjectID) -> Bool {
-        if device == output && source == equaliser { return true }
+    func start(_ output: OutputDevice) -> Bool {
+        if device == output { return true }
         stop()
         let me = Self.processObject(getpid())
         guard me != kAudioObjectUnknown else { return false }
-        let description = equaliser == kAudioObjectUnknown
-            ? CATapDescription(__excludingProcesses: [NSNumber(value: me)], andDeviceUID: output.uid, withStream: 0)
-            : CATapDescription(__processes: [NSNumber(value: equaliser)], andDeviceUID: output.uid, withStream: 0)
+        let description = CATapDescription(__excludingProcesses: [NSNumber(value: me)], andDeviceUID: output.uid, withStream: 0)
         description.name = "Kolay Display"
         description.isPrivate = true
         description.muteBehavior = .mutedWhenTapped
@@ -156,7 +145,6 @@ final class SoftwareVolume {
         }
         guard status == noErr, AudioDeviceStart(aggregate, proc) == noErr else { stop(); return false }
         device = output
-        source = equaliser
         return true
     }
 
@@ -170,7 +158,6 @@ final class SoftwareVolume {
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
         aggregate = AudioObjectID(kAudioObjectUnknown)
         tap = AudioObjectID(kAudioObjectUnknown)
-        source = AudioObjectID(kAudioObjectUnknown)
         device = nil
     }
 }

@@ -15,18 +15,15 @@ struct Configuration: Codable {
     }
 }
 
+private let store = Settings("Kolay Wallpaper")
+
 final class WallpaperModel: ObservableObject {
-    private let store = Settings("Kolay Wallpaper")
     let desktop = Desktop()
-    @Published var configuration = Configuration() {
+    @Published var configuration = store.load(Configuration()) {
         didSet {
             store.save(configuration)
             push()
         }
-    }
-
-    init() {
-        configuration = store.load(Configuration())
     }
 
     func push() {

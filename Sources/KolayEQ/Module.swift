@@ -83,7 +83,9 @@ final class Model: ObservableObject {
             SharedAudio.equaliserDevice = engine.device?.uid
             if running != engine.device { running = engine.device }
         }
-        guard enabled, let target = OutputDevice.all().first(where: { $0.uid == deviceUID }) else {
+        let all = OutputDevice.all()
+        if all != devices { devices = all }
+        guard enabled, let target = all.first(where: { $0.uid == deviceUID }) else {
             engine.stop()
             if errorText != nil { errorText = nil }
             return
@@ -161,14 +163,13 @@ final class Model: ObservableObject {
     /// Changes the bit depth or sample rate of the chosen output.
     func chooseFormat(_ format: OutputFormat) {
         guard let device = devices.first(where: { $0.uid == deviceUID }), device.format != format else { return }
-        engine.stop()
+        // The engine keeps running (and muting) until sync() sees the new format and rebuilds it.
         let status = format.apply(to: device.id)
         if status != noErr {
             alert(L("Could not change the output quality", "Çıkış kalitesi değiştirilemedi"), "\(status)")
         }
         // The device switches asynchronously.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-            self.reloadLists()
             self.sync()
         }
     }
