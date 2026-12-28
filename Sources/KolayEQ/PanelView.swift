@@ -9,6 +9,10 @@ private func decibels(_ value: Double) -> String {
     return String(format: zero ? "%.1f dB" : "%+.1f dB", locale: Locale(identifier: L("en", "tr")), zero ? 0 : value)
 }
 
+private func kilohertz(_ rate: Double) -> String {
+    String(format: "%g kHz", locale: Locale(identifier: L("en", "tr")), rate / 1000)
+}
+
 private struct EQPanel: View {
     @ObservedObject var model: Model
 
@@ -28,6 +32,9 @@ private struct EQPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Label(L("Output to adjust", "Ayarlanacak çıkış"), systemImage: "hifispeaker")
                 DevicePicker(model: model)
+            }
+            if let device = model.devices.first(where: { $0.uid == model.deviceUID }), let format = device.format {
+                FormatPicker(model: model, current: format, formats: device.formats)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Label(L("Headphone profile", "Kulaklık profili"), systemImage: "headphones")
@@ -59,7 +66,7 @@ private struct EQPanel: View {
         } else if let error = model.errorText {
             Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         } else if let device = model.running {
-            Hint(L("Working", "Çalışıyor") + " · " + String(format: "%g kHz", locale: Locale(identifier: L("en", "tr")), device.sampleRate / 1000))
+            Hint(L("Working", "Çalışıyor") + " · " + kilohertz(device.sampleRate))
         } else {
             Hint(L("Waiting: the chosen output is not connected", "Bekliyor: seçili çıkış bağlı değil"))
         }
@@ -106,6 +113,39 @@ private struct DevicePicker: View {
             }
         }
         .labelsHidden()
+    }
+}
+
+/// Bit depth and sample rate, limited to what the device offers.
+private struct FormatPicker: View {
+    let model: Model
+    let current: OutputFormat
+    let formats: [OutputFormat]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(L("Output quality", "Çıkış kalitesi"), systemImage: "waveform")
+            HStack {
+                Picker("", selection: Binding(get: { current.bits }, set: { choose(bits: $0, rate: current.rate) })) {
+                    ForEach(Set(formats.map(\.bits)).sorted(), id: \.self) { Text("\($0) bit").tag($0) }
+                }
+                .labelsHidden()
+                Picker("", selection: Binding(get: { current.rate }, set: { choose(bits: current.bits, rate: $0) })) {
+                    ForEach(Set(formats.map(\.rate)).sorted(), id: \.self) { Text(kilohertz($0)).tag($0) }
+                }
+                .labelsHidden()
+            }
+        }
+    }
+
+    /// Keeps the other value if the device has that pair, otherwise takes the closest one it has.
+    private func choose(bits: Int, rate: Double) {
+        let wanted = OutputFormat(bits: bits, rate: rate)
+        if formats.contains(wanted) { return model.chooseFormat(wanted) }
+        let next = bits != current.bits
+            ? formats.filter { $0.bits == bits }.min { abs($0.rate - rate) < abs($1.rate - rate) }
+            : formats.filter { $0.rate == rate }.max { $0.bits < $1.bits }
+        if let next { model.chooseFormat(next) }
     }
 }
 
@@ -170,12 +210,14 @@ func renderPreviews(_ model: Model, _ shell: PanelApp, to directory: URL) {
         UserDefaults.standard.setVolatileDomain(values.merging(["AppleLanguages": ["tr"], "language": "tr"]) { a, _ in a },
                                                 forName: UserDefaults.argumentDomain)
     }
-    let device = OutputDevice(id: 0, uid: "dac", name: "USB DAC", sampleRate: 48000)
+    let formats = [44100.0, 48000, 96000].flatMap { rate in [16, 24, 32].map { OutputFormat(bits: $0, rate: rate) } }
+    let device = OutputDevice(id: 0, uid: "dac", name: "USB DAC", sampleRate: 48000,
+                              format: OutputFormat(bits: 24, rate: 48000), formats: formats)
     model.devices = [device, OutputDevice(id: 1, uid: "hdmi", name: "Monitor", sampleRate: 48000)]
     model.profiles = ["Sennheiser HD600", "Simgot SuperMix 4"]
     model.profile = Profile(preamp: -4.2, filters: [Filter(kind: .peak, fc: 3000, gain: 4, q: 1)])
     model.running = device
-    defaults(["enabled": true, "device": "k5", "profile": "Sennheiser HD600", "bass": 3.0, "preamp": 0.0])
+    defaults(["enabled": true, "device": "dac", "profile": "Sennheiser HD600", "bass": 3.0, "preamp": 0.0])
     Preview.render(shell.panel(), "eq-panel", to: directory)
     Preview.render(shell.panel(), "eq-panel-dark", dark: true, to: directory)
     Preview.render(shell.panel(PanelApp.settingsTab), "eq-settings", to: directory)

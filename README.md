@@ -5,7 +5,7 @@ One small menu bar app for macOS that replaces several utilities. (*Kolay* is Tu
 - **Display:** resolution, HiDPI, refresh rate, monitor brightness and volume over DDC
 - **Mouse:** one profile per mouse for scrolling, pointer and buttons
 - **Window:** snap left, right or full screen with a shortcut
-- **Sound:** parametric equaliser for one output device
+- **Sound:** parametric equaliser for one output device; choose its bit depth and sample rate
 - No dependencies, no telemetry; English and Turkish
 
 ## Download

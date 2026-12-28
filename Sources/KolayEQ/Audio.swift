@@ -27,6 +27,8 @@ struct OutputDevice: Equatable {
     var id: AudioObjectID
     var uid, name: String
     var sampleRate: Double
+    var format: OutputFormat? = nil
+    var formats: [OutputFormat] = []
 
     static func defaultUID() -> String? {
         read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
@@ -48,7 +50,9 @@ struct OutputDevice: Equatable {
                   let name = readString(id, kAudioObjectPropertyName),
                   let rate = read(id, kAudioDevicePropertyNominalSampleRate, Float64(0))
             else { return nil }
-            return OutputDevice(id: id, uid: uid, name: name.trimmingCharacters(in: .whitespaces), sampleRate: rate)
+            let format = OutputFormat.read(id)
+            return OutputDevice(id: id, uid: uid, name: name.trimmingCharacters(in: .whitespaces), sampleRate: rate,
+                                format: format.current, formats: format.all.sorted { ($0.rate, $0.bits) < ($1.rate, $1.bits) })
         }
     }
 }

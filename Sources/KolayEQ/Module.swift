@@ -158,6 +158,21 @@ final class Model: ObservableObject {
         sync()
     }
 
+    /// Changes the bit depth or sample rate of the chosen output.
+    func chooseFormat(_ format: OutputFormat) {
+        guard let device = devices.first(where: { $0.uid == deviceUID }), device.format != format else { return }
+        engine.stop()
+        let status = format.apply(to: device.id)
+        if status != noErr {
+            alert(L("Could not change the output quality", "Çıkış kalitesi değiştirilemedi"), "\(status)")
+        }
+        // The device switches asynchronously.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            self.reloadLists()
+            self.sync()
+        }
+    }
+
     func chooseProfile(_ name: String?) {
         profileName = name
         profile = loadProfile()
