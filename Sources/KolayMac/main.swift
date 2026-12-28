@@ -4,6 +4,7 @@ import KolayEQ
 import KolayKit
 import KolayMouse
 import KolaySnap
+import KolayWallpaper
 
 /// The apps this one replaces.
 let separateApps = ["kolaydisplay", "kolaymouse", "kolaysnap", "kolayeq"].map { "io.github.makolay322." + $0 }
@@ -43,6 +44,7 @@ let tools: [(id: String, title: String, module: (PanelApp) -> Module)] = [
     ("mouse", MouseTool.title, MouseTool.module),
     ("snap", SnapTool.title, SnapTool.module),
     ("eq", EQTool.title, EQTool.module),
+    ("wallpaper", WallpaperTool.title, WallpaperTool.module),
 ]
 let shell = PanelApp()
 shell.switches = tools.map { ($0.id, $0.title) }
@@ -52,6 +54,7 @@ if let directory = Preview.directory {
     SnapTool.render(to: directory)
     EQTool.render(to: directory)
     MouseTool.render(to: directory)
+    WallpaperTool.render(to: directory)
     // The whole app's own page, with every tool on.
     shell.modules = tools.map { $0.module(shell) }
     Preview.render(shell.panel(PanelApp.settingsTab), "app-settings", to: directory)

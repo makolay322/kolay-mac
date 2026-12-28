@@ -17,6 +17,7 @@ app="build/$NAME.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/$PRODUCT" "$app/Contents/MacOS/$PRODUCT"
 cp "Resources/icons/mac.icns" "$app/Contents/Resources/AppIcon.icns"
+cp Resources/Wallpaper/wallpaper.html "$app/Contents/Resources/"
 cp -R Resources/KolayEQ/*.lproj "$app/Contents/Resources/"
 cp Sources/KolayMouse/NOTICE.md "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST

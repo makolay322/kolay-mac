@@ -10,6 +10,7 @@ let package = Package(
         .target(name: "KolayDisplay", dependencies: ["KolayKit"]),
         .target(name: "KolayMouse", dependencies: ["KolayKit"], exclude: ["NOTICE.md"]),
         .target(name: "KolayEQ", dependencies: ["KolayKit"]),
-        .executableTarget(name: "KolayMac", dependencies: ["KolayKit", "KolayDisplay", "KolayMouse", "KolaySnap", "KolayEQ"]),
+        .target(name: "KolayWallpaper", dependencies: ["KolayKit"]),
+        .executableTarget(name: "KolayMac", dependencies: ["KolayKit", "KolayDisplay", "KolayMouse", "KolaySnap", "KolayEQ", "KolayWallpaper"]),
     ]
 )

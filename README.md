@@ -6,6 +6,7 @@ One small menu bar app for macOS that replaces several utilities. (*Kolay* is Tu
 - **Mouse:** one profile per mouse for scrolling, pointer and buttons
 - **Window:** snap left, right or full screen with a shortcut
 - **Sound:** parametric equaliser for one output device; choose its bit depth and sample rate
+- **Wallpaper:** animated desktop wallpaper themes
 - No dependencies, no telemetry; English and Turkish
 
 ## Download
