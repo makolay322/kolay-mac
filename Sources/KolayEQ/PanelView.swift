@@ -58,6 +58,7 @@ private struct EQPanel: View {
         }
         .disabled(!model.enabled)
         .opacity(model.enabled ? 1 : 0.5)
+        Button(L("Try…", "Dene…")) { model.openLab() }
     }
 
     @ViewBuilder private var status: some View {
@@ -221,6 +222,7 @@ func renderPreviews(_ model: Model, _ shell: PanelApp, to directory: URL) {
     Preview.render(shell.panel(), "eq-panel", to: directory)
     Preview.render(shell.panel(), "eq-panel-dark", dark: true, to: directory)
     Preview.render(shell.panel(PanelApp.settingsTab), "eq-settings", to: directory)
+    Preview.render(LabWindow.preview(model), "eq-lab", to: directory)
     model.running = nil
     defaults(["enabled": true, "device": "gone", "profile": "Sennheiser HD600", "bass": 0.0, "preamp": 6.0])
     Preview.render(shell.panel(), "eq-panel-not-connected", to: directory)

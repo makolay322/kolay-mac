@@ -18,6 +18,10 @@ final class Model: ObservableObject {
     @Published var profile = Profile()
     /// Asks for a profile file; set by the shell so that the panel closes first.
     var importFile: () -> Void = {}
+    /// Opens the test window; set by the shell, like `importFile`.
+    var openLab: () -> Void = {}
+    /// Set while the test window is open; replaces the panel's settings.
+    var trial: ((Double) -> Chain)?
     static let bassRange = -12.0...12.0
     static let preampRange = -20.0...20.0
 
@@ -114,8 +118,8 @@ final class Model: ObservableObject {
     }
 
     func chain(_ sampleRate: Double? = nil) -> Chain {
-        Chain(profile: profile, bass: bass, preamp: preamp,
-              sampleRate: sampleRate ?? running?.sampleRate ?? 48000)
+        let rate = sampleRate ?? running?.sampleRate ?? 48000
+        return trial?(rate) ?? Chain(profile: profile, bass: bass, preamp: preamp, sampleRate: rate)
     }
 
     func applyFilters(sampleRate: Double? = nil) {
@@ -267,6 +271,10 @@ public enum EQTool {
         model.importFile = {
             shell.close()
             model.importProfiles()
+        }
+        model.openLab = {
+            shell.close()
+            LabWindow.show(model)
         }
         module.start = { model.start() }
         module.stop = { model.engine.stop() }
