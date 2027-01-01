@@ -323,7 +323,7 @@ private struct Graph: View {
     @ObservedObject var lab: Lab
 
     private func x(_ f: Double, _ size: CGSize) -> CGFloat {
-        CGFloat(log(f / frequencies.lowerBound) / log(frequencies.upperBound / frequencies.lowerBound)) * size.width
+        CGFloat(log10(f / frequencies.lowerBound) / log10(frequencies.upperBound / frequencies.lowerBound)) * size.width
     }
 
     private func y(_ db: Double, _ size: CGSize) -> CGFloat {
