@@ -38,6 +38,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleLocalizations</key><array><string>en</string><string>tr</string></array>
 <key>NSAudioCaptureUsageDescription</key>
 <string>$NAME processes the audio of your output in order to adjust it. Nothing is recorded.</string>
+<key>NSLocalNetworkUsageDescription</key>
+<string>$NAME lets your paired phone connect to this Mac.</string>
+<key>NSBonjourServices</key><array><string>_kolaylink._tcp</string></array>
 <key>NSBluetoothAlwaysUsageDescription</key>
 <string>$NAME talks to your Bluetooth mouse to read and change its settings.</string>
 </dict>

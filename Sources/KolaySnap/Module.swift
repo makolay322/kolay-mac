@@ -162,6 +162,8 @@ func installHandler() {
         var id = EventHotKeyID()
         GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                           MemoryLayout<EventHotKeyID>.size, nil, &id)
+        // Other modules have shortcuts too; theirs pass on.
+        guard id.signature == OSType(0x4B4C5953) else { return OSStatus(eventNotHandledErr) }
         if let snap = Snap(rawValue: id.id % 10) { apply(snap) }
         return noErr
     }, 1, &spec, nil, nil)

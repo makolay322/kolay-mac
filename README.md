@@ -7,6 +7,7 @@ One small menu bar app for macOS that replaces several utilities. (*Kolay* is Tu
 - **Window:** snap left, right or full screen with a shortcut
 - **Sound:** parametric equaliser for one output device; choose its bit depth and sample rate
 - **Wallpaper:** animated desktop wallpaper themes
+- **Link:** share the clipboard, files and notifications with an Android phone over the local network ([protocol](https://github.com/makolay322/kolay-apps/blob/main/docs/link/PROTOCOL.md))
 - No dependencies, no telemetry; English and Turkish
 
 ## Download

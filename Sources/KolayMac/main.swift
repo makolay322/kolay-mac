@@ -2,6 +2,7 @@ import AppKit
 import KolayDisplay
 import KolayEQ
 import KolayKit
+import KolayLink
 import KolayMouse
 import KolaySnap
 import KolayWallpaper
@@ -32,7 +33,10 @@ func quitSeparateApps() {
     }
 }
 
-if CommandLine.arguments.contains("--self-test") { SnapTool.selfTest() }
+if CommandLine.arguments.contains("--self-test") {
+    LinkTool.selfTest()
+    SnapTool.selfTest()
+}
 DisplayTool.commandLine()
 EQTool.commandLine()
 MouseTool.commandLine()
@@ -45,6 +49,7 @@ let tools: [(id: String, title: String, module: (PanelApp) -> Module)] = [
     ("snap", SnapTool.title, SnapTool.module),
     ("eq", EQTool.title, EQTool.module),
     ("wallpaper", WallpaperTool.title, WallpaperTool.module),
+    ("link", LinkTool.title, { shell in MainActor.assumeIsolated { LinkTool.module(shell) } }),
 ]
 let shell = PanelApp()
 shell.switches = tools.map { ($0.id, $0.title) }
@@ -55,6 +60,7 @@ if let directory = Preview.directory {
     EQTool.render(to: directory)
     MouseTool.render(to: directory)
     WallpaperTool.render(to: directory)
+    MainActor.assumeIsolated { LinkTool.render(to: directory) }
     // The whole app's own page, with every tool on.
     shell.modules = tools.map { $0.module(shell) }
     Preview.render(shell.panel(PanelApp.settingsTab), "app-settings", to: directory)
